@@ -19,8 +19,9 @@ idf.py -C platforms/esp32 build
 ```
 
 首次构建会下载 Component Manager 依赖，产物在 `platforms/esp32/build/`。
-`dependencies.lock` 中 LVGL 是项目根目录下的相对路径，若本地工具重写成绝对路径，
-不要把个人路径提交回仓库。不要手动修改 `managed_components` 来维持编译。
+CMake 会在构建目录生成一份本机锁文件，将 LVGL 路径解析到仓库内的子模块。
+仓库里的 `dependencies.lock` 保留相对路径和锁定版本，不会被构建工具重写。
+不要手动修改 `managed_components` 来维持编译。
 
 ## 备份和刷写
 

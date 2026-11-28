@@ -22,9 +22,9 @@ idf.py -C platforms/esp32 build
 ```
 
 The first build downloads the Component Manager dependencies; the output is in `platforms/esp32/build/`.
-In `dependencies.lock` LVGL is a relative path under the project root; if a local tool rewrites it to
-an absolute path, do not commit your personal paths back to the repository. Do not modify
-`managed_components` by hand to keep the build going.
+CMake writes a machine-local lock file in the build directory, resolving LVGL to the repository submodule.
+The committed `dependencies.lock` keeps its relative path and pinned versions and is not rewritten by the build.
+Do not modify `managed_components` by hand to keep the build going.
 
 ## Backup and flashing
 

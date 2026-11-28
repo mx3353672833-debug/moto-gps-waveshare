@@ -39,4 +39,24 @@ endif()
 
 set(PROJECT_VER "0.2.1")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+
+# The Component Manager resolves relative overrides in idf_component.yml, but
+# its lock-file reader has no manifest context to resolve a relative local
+# source. Give it a build-local copy and keep the committed lock portable.
+set(moto_source_lock "${CMAKE_CURRENT_LIST_DIR}/dependencies.lock")
+set(moto_build_lock "${CMAKE_BINARY_DIR}/motogps-dependencies.lock")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${moto_source_lock}")
+file(READ "${moto_source_lock}" moto_lock_contents)
+string(REPLACE "\r\n" "\n" moto_lock_contents "${moto_lock_contents}")
+set(moto_portable_lvgl_path "      path: ../../third_party/lvgl\n")
+string(FIND "${moto_lock_contents}" "${moto_portable_lvgl_path}" moto_lvgl_path_index)
+if(moto_lvgl_path_index EQUAL -1)
+    message(FATAL_ERROR "dependencies.lock must use ../../third_party/lvgl for its LVGL source.")
+endif()
+string(REPLACE "'" "''" moto_lvgl_yaml_path "${MOTO_LVGL_COMPONENT_DIR}")
+string(REPLACE "${moto_portable_lvgl_path}" "      path: '${moto_lvgl_yaml_path}'\n"
+       moto_lock_contents "${moto_lock_contents}")
+file(CONFIGURE OUTPUT "${moto_build_lock}" CONTENT "${moto_lock_contents}" @ONLY)
+idf_build_set_property(DEPENDENCIES_LOCK "${moto_build_lock}")
+
 project(moto_gps_esp32)
