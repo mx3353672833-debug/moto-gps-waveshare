@@ -640,6 +640,10 @@ struct ContentView: View {
                 } footer: {
                     Text("圆屏保持开机并靠近 iPhone。连接成功后，当前导航会自动同步。")
                 }
+                Section("显示与顺序") {
+                    NavigationLink("圆屏页面") { displayPageSettings }
+                        .accessibilityIdentifier("display-page-settings")
+                }
                 Section("定位") {
                     statusRow("搜索位置", symbol: "location", value: searchLocationStatus, color: .secondary)
                     if model.searchLocationStatus == .permissionDenied {
@@ -659,6 +663,43 @@ struct ContentView: View {
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
+    }
+
+    private var displayPageSettings: some View {
+        Form {
+            Section {
+                LabeledContent("导航", value: "固定第 1 页")
+                ForEach(Array(model.displayPages.order.enumerated()), id: \.element) { index, page in
+                    HStack(spacing: 12) {
+                        Toggle(page.title, isOn: Binding(
+                            get: { !model.displayPages.hidden.contains(page) },
+                            set: { model.setDisplayPage(page, visible: $0) }
+                        ))
+                        Button { model.moveDisplayPage(page, by: -1) } label: {
+                            Image(systemName: "arrow.up").frame(minWidth: 32, minHeight: 44)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(index == 0)
+                        .accessibilityLabel("上移\(page.title)")
+                        Button { model.moveDisplayPage(page, by: 1) } label: {
+                            Image(systemName: "arrow.down").frame(minWidth: 32, minHeight: 44)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(index == model.displayPages.order.count - 1)
+                        .accessibilityLabel("下移\(page.title)")
+                    }
+                }
+            } footer: {
+                Text("列表从上到下，对应圆屏从左到右。关闭的页面会被跳过。")
+            }
+            if !model.deviceReady {
+                Text("连接圆屏后自动同步。").foregroundStyle(.secondary)
+            } else if !model.device.supportsDisplayPageOrder {
+                Text("请更新圆屏固件以同步页面设置。").foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("圆屏页面")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func statusRow(_ title: String, symbol: String, value: String, color: Color) -> some View {

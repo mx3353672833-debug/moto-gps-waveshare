@@ -15,6 +15,7 @@ struct BLEDeviceSnapshot: Equatable {
     var connection: Connection = .idle
     var negotiatedProtocol = "--"
     var lastCommandID: UInt16?
+    var supportsDisplayPageOrder = false
 }
 
 enum BLECommandDisposition: UInt8 {
@@ -206,6 +207,8 @@ final class ESP32BLECentral: NSObject {
     /// one run-loop turn.
     private static let writeWithoutResponsePacingMs: UInt64 = 15
     private static let mapSceneCapability: UInt32 = 1 << 7
+    private static let displayPageOrderCapability: UInt32 = 1 << 8
+    var displayPageOrder: Int16 = 57
 
     private struct RouteGeometrySignature: Equatable {
         let routeID: String
@@ -568,6 +571,7 @@ final class ESP32BLECentral: NSObject {
                 // handshake failures a real exponential backoff.
                 reconnectAttempt = 0
                 deviceHeartbeatTimeoutMs = handshake.deviceLivenessTimeoutMs
+                snapshot.supportsDisplayPageOrder = peerCapabilities & Self.displayPageOrderCapability != 0
                 snapshot.connection = .connected(
                     name: peripheral?.name ?? "MOTO GPS"
                 )
@@ -682,6 +686,7 @@ final class ESP32BLECentral: NSObject {
         receivedCommandOrder.removeAll()
         gattSetupInProgress = false
         snapshot.negotiatedProtocol = "--"
+        snapshot.supportsDisplayPageOrder = false
         snapshot.lastCommandID = nil
     }
 
@@ -1039,7 +1044,8 @@ final class ESP32BLECentral: NSObject {
                     try self.send(
                         codec.encodeHeartbeat(
                             withSessionID: self.sessionID,
-                            monotonicMs: sessionElapsed
+                            monotonicMs: sessionElapsed,
+                            displayPages: self.snapshot.supportsDisplayPageOrder ? self.displayPageOrder : -1
                         )
                     )
                     self.flushPendingMapScene()

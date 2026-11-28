@@ -39,6 +39,20 @@ ConnectionStatus connection_fixture() {
   return value;
 }
 
+void test_display_page_order_heartbeat_extension() {
+  for (auto flags : {0U, 0x40U, 0x40U | 3U | (1U << 2U), 0x40U | kDefaultDisplayPageOrder}) {
+    const Heartbeat heartbeat{123, 456, static_cast<std::uint16_t>(flags)};
+    const auto encoded = encode_message(Message{heartbeat});
+    CHECK(encoded.ok());
+    const auto decoded = decode_message(MessageType::Heartbeat, {encoded.value.data(), encoded.value.size()});
+    CHECK(decoded.ok());
+    CHECK(std::get<Heartbeat>(decoded.value) == heartbeat);
+  }
+  for (auto flags : {3U, 0x44U, 0x45U, 0xC0U}) {
+    CHECK(!encode_message(Message{Heartbeat{123, 456, static_cast<std::uint16_t>(flags)}}).ok());
+  }
+}
+
 Heartbeat heartbeat_fixture() {
   return Heartbeat{0x12345678U, 0x10203040U, 0};
 }
@@ -590,6 +604,7 @@ void test_link_watchdog() {
 }  // namespace
 
 int main(int argc, char** argv) {
+  test_display_page_order_heartbeat_extension();
   if (argc == 2 && std::string(argv[1]) == "--dump-golden") {
     dump_golden();
     return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;

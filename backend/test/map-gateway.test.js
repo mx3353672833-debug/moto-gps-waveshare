@@ -42,3 +42,19 @@ test("map, city and route rate budgets are independent and retries carry a delay
   assert.equal(health.capabilities.map_city_search, true);
   assert.equal(health.map_source.source_revision, "20260915");
 });
+
+
+test("map tile gzip is negotiated and preserves the JSON contract", async (t) => {
+  const tile = { roads: Array.from({ length: 200 }, (_, i) => ({ points_e6: [[30_000_000 + i, 120_000_000]] })) };
+  const base = await start(t, { mapProvider: { getTile: async () => tile } });
+  const path = base + "/v1/map/tiles/15/1/2";
+  const compressed = await fetch(path, { headers: { "Accept-Encoding": "gzip" } });
+  assert.equal(compressed.headers.get("content-encoding"), "gzip");
+  assert.match(compressed.headers.get("vary"), /accept-encoding/i);
+  assert.ok(Number(compressed.headers.get("content-length")) < Buffer.byteLength(JSON.stringify(tile)) / 2);
+  assert.deepEqual(await compressed.json(), tile);
+
+  const plain = await fetch(path, { headers: { "Accept-Encoding": "gzip;q=0, *;q=1" } });
+  assert.equal(plain.headers.get("content-encoding"), null);
+  assert.deepEqual(await plain.json(), tile);
+});

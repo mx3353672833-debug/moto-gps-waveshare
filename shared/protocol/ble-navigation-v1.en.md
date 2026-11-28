@@ -210,7 +210,7 @@ u16 heartbeat_interval_ms  >=250
 ```
 
 Capability bits: bit0 navigation, bit1 route geometry, bit2 traffic, bit3 media state, bit4
-touch commands, bit5 music commands, bit6 command ACK, bit7 map scene.
+touch commands, bit5 music commands, bit6 command ACK, bit7 map scene, bit8 display page layout.
 
 ### 6.2 Heartbeat (`0x02`, fixed 11 bytes)
 
@@ -223,6 +223,14 @@ u16 status_flags         bits undefined in v1 must be sent as 0
 
 `monotonic_ms` is used only for diagnostics and stall detection, not for time alignment between
 devices.
+
+When both peers negotiate display page layout, the phone can include it in `status_flags`: bit 6
+marks the layout present, and bits 0–1, 2–3 and 4–5 encode optional pages from left to right.
+IDs are `1` speedometer, `2` compass, `3` music and `0` terminator (all remaining slots are zero).
+Page IDs must be unique. Navigation is always first and is omitted from the encoding; `0x40`
+means navigation only and `0x79` is the default order. Send zero layout bits when the capability
+is not negotiated and in device-to-phone heartbeats. The display ignores invalid layouts and skips
+unsupported pages.
 
 ### 6.3 Ack (`0x03`, fixed 6 bytes)
 

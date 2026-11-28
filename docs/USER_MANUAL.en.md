@@ -121,11 +121,12 @@ its capacity. See section 10 for downloads.
 
 ## 6. Speedometer, heading and touch
 
-Swipe left and right on the round display to switch pages. Swiping left cycles navigation →
-speedometer → heading → music, and swiping right goes the other way; when the music capability is not
-enabled the music page is skipped. The page indicator dots appear after a touch / page change and
-retract after about 5 seconds of no operation. Use a fairly definite horizontal swipe; operating in
-the middle of the round display is easier to recognise.
+Swipe left or right to switch pages. The default left-swipe order is navigation → speedometer →
+heading → music, and swiping right reverses it. Swiping at either end stays on the current page.
+In the phone App, open My Display → Display Pages to show, hide or reorder speedometer, heading
+and music. Navigation is fixed in the leftmost position. Settings sync to compatible firmware
+on connection; hidden and unsupported pages are skipped. The page dots appear after a touch or
+page change and fade after about five seconds. Swipe near the centre for the best touch response.
 
 The speedometer page shows the speed and `km/h`. The speed depends on a valid position fix or on demo
 input, and is not the same as the result of calibrating the vehicle's original instrument. When the

@@ -94,6 +94,37 @@ struct MapTileDocument: Codable, Sendable {
     }
 }
 
+/// Rolling window: a slow tile does not hold up the three other requests.
+/// The cache separately paces new network requests and reuses verified files.
+enum MapPackDownload {
+    @MainActor
+    static func run(
+        _ tiles: [MapTileID],
+        fetch: @escaping @Sendable (MapTileID) async throws -> Int64,
+        progress: (Int, Int64) -> Void
+    ) async throws {
+        try await withThrowingTaskGroup(of: Int64.self) { group in
+            var next = tiles.makeIterator()
+            for _ in 0 ..< min(4, tiles.count) {
+                guard let tile = next.next() else { break }
+                group.addTask { try await fetch(tile) }
+            }
+            var completed = 0
+            var bytes: Int64 = 0
+            while let size = try await group.next() {
+                try Task.checkCancellation()
+                completed += 1
+                bytes += size
+                progress(completed, bytes)
+                if let tile = next.next() {
+                    group.addTask { try await fetch(tile) }
+                }
+            }
+            try Task.checkCancellation()
+        }
+    }
+}
+
 /// A single disk owner serializes manifests, quota checks and shared tile writes.
 /// Downloaded packs pin tiles; automatic navigation cache uses only unpinned space.
 actor MapTileCache {
@@ -246,7 +277,7 @@ actor MapTileCache {
         if let request = inFlight[tile] { return try await request.value }
         if !refresh {
             let delay = max(0, nextBulkRequestAt.timeIntervalSinceNow)
-            nextBulkRequestAt = Date().addingTimeInterval(delay + 0.25)
+            nextBulkRequestAt = Date().addingTimeInterval(delay + 0.20)
             if delay > 0 { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
             try Task.checkCancellation()
             guard currentLoader == loaderGeneration else { throw CancellationError() }
@@ -526,19 +557,19 @@ final class SurroundingMapStore: ObservableObject {
                 let id = try await resolveID()
                 guard !Task.isCancelled, self.downloadGeneration == current else { return }
                 self.activeDownloadID = id
-                let tiles = try await self.cache.tiles(for: id)
-                var verifiedBytes: Int64 = 0
+                let cache = self.cache
+                let tiles = try await cache.tiles(for: id)
                 await self.reloadPacks()
-                for (index, tile) in tiles.enumerated() {
-                    try Task.checkCancellation()
-                    _ = try await self.cache.fetch(tile, refresh: false)
-                    try Task.checkCancellation()
+                try await MapPackDownload.run(tiles, fetch: { tile in
+                    _ = try await cache.fetch(tile, refresh: false)
+                    return await cache.byteCount(of: tile)
+                }, progress: { completed, verifiedBytes in
                     guard self.downloadGeneration == current else { return }
-                    self.downloadProgress = Double(index + 1) / Double(tiles.count)
-                    verifiedBytes += await self.cache.byteCount(of: tile)
+                    self.downloadProgress = Double(completed) / Double(tiles.count)
                     let size = ByteCountFormatter.string(fromByteCount: verifiedBytes, countStyle: .file)
                     self.downloadMessage = "已下载 \(size) · \(Int(self.downloadProgress * 100))%"
-                }
+                })
+                guard self.downloadGeneration == current else { return }
                 self.downloadMessage = "下载完成，可离线使用"
             } catch is CancellationError {
                 if self.downloadGeneration == current { self.downloadMessage = "下载已暂停，可继续下载" }

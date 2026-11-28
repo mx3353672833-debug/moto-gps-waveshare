@@ -182,7 +182,8 @@ u16 heartbeat_interval_ms  >=250
 ```
 
 能力位：bit0 navigation、bit1 route geometry、bit2 traffic、bit3 media state、
-bit4 touch commands、bit5 music commands、bit6 command ACK、bit7 map scene。
+bit4 touch commands、bit5 music commands、bit6 command ACK、bit7 map scene、
+bit8 display page layout。
 
 ### 6.2 Heartbeat (`0x02`, 固定 11 字节)
 
@@ -194,6 +195,12 @@ u16 status_flags         v1 未定义的位必须发送 0
 ```
 
 `monotonic_ms` 只用于诊断和停滞检测，不用于跨设备对时。
+
+双方协商启用 display page layout 时，手机→设备的 `status_flags` 可携带页面布局：
+bit6 置 1 表示布局有效，bits 0–1、2–3、4–5 依次为从左到右的可选页，页号
+`1` 码表、`2` 指南针、`3` 音乐、`0` 结束（后续槽位填 0）。禁止重复页号。
+导航页固定排第 1 位，不编码；`0x40` 表示仅显示导航，`0x79` 表示默认顺序。
+未协商此能力时，或设备→手机方向，布局位发 0。圆屏忽略无效布局，不支持的页面直接跳过。
 
 ### 6.3 Ack (`0x03`, 固定 6 字节)
 

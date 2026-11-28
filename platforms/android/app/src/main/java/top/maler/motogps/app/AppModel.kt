@@ -53,6 +53,28 @@ private class PreferencesStore(context: Context) : KeyValueStore {
     fun remove(key: String) = preferences.edit { remove(key) }
 }
 
+enum class RoundDisplayPage(val wireId: Int, val title: String) {
+    SPEED(1, "码表"), COMPASS(2, "指南针"), MUSIC(3, "音乐");
+
+    data class Entry(val page: RoundDisplayPage, val visible: Boolean)
+
+    companion object {
+        fun read(stored: String?): List<Entry> {
+            val saved = stored?.split(',')?.mapNotNull { token ->
+                token.toIntOrNull()?.let { id ->
+                    entries.firstOrNull { id == it.wireId || id == -it.wireId }?.let { Entry(it, id > 0) }
+                }
+            }.orEmpty()
+            return if (saved.size == entries.size && saved.map { it.page }.toSet().size == entries.size)
+                saved else entries.map { Entry(it, true) }
+        }
+
+        fun pack(pages: List<Entry>): Int = pages.filter { it.visible }.foldIndexed(0) { i, packed, entry ->
+            packed or (entry.page.wireId shl (2 * i))
+        }
+    }
+}
+
 /**
  * Application-wide state: one destination → route → ride flow plus the round
  * screen link. It outlives activities so a ride continues with the screen off;
@@ -66,6 +88,8 @@ class AppModel(private val context: Context) {
     var navigation by mutableStateOf(NavCoreSnapshot())
         private set
     var device by mutableStateOf(BleDeviceSnapshot())
+        private set
+    var displayPages by mutableStateOf(RoundDisplayPage.read(preferences.getString("round_display_pages_v1")))
         private set
     var navigationFailure by mutableStateOf<String?>(null)
         private set
@@ -130,6 +154,7 @@ class AppModel(private val context: Context) {
         gatewayClient = gatewayBaseUrl?.let(::GatewayClient)
         surroundingMap = SurroundingMapStore(context, scope, gatewayBaseUrl)
         recentPlaces = loadRecentPlaces()
+        bluetooth.setDisplayPageOrder(RoundDisplayPage.pack(displayPages))
 
         surroundingMap.onScene = { scene -> bluetooth.sendMapScene(scene.toBleInput()) }
         bluetooth.onSnapshotChange = { snapshot -> device = snapshot }
@@ -551,6 +576,27 @@ class AppModel(private val context: Context) {
         NavigationForegroundService.stop(context)
         // Ending navigation returns to destination search, like the web shell.
         clearDestination()
+    }
+
+    fun setDisplayPage(page: RoundDisplayPage, visible: Boolean) {
+        saveDisplayPages(displayPages.map { if (it.page == page) it.copy(visible = visible) else it })
+    }
+
+    fun moveDisplayPage(page: RoundDisplayPage, offset: Int) {
+        val index = displayPages.indexOfFirst { it.page == page }
+        if (index < 0 || index + offset !in displayPages.indices) return
+        val updated = displayPages.toMutableList()
+        val moved = updated.removeAt(index)
+        updated.add(index + offset, moved)
+        saveDisplayPages(updated.toList())
+    }
+
+    private fun saveDisplayPages(pages: List<RoundDisplayPage.Entry>) {
+        displayPages = pages
+        preferences.putString("round_display_pages_v1", pages.joinToString(",") {
+            (if (it.visible) it.page.wireId else -it.page.wireId).toString()
+        })
+        bluetooth.setDisplayPageOrder(RoundDisplayPage.pack(pages))
     }
 
     fun toggleDeviceConnection() = bluetooth.toggleConnection()

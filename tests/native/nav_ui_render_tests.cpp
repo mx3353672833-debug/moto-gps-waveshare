@@ -375,6 +375,95 @@ void test_motion_frames_interpolate_then_settle_without_residue() {
                    settled_bytes.begin()));
 }
 
+void test_map_extends_under_the_hud_and_fills_concave_buildings() {
+  moto_nav_ui_set_reduce_motion(1);
+  moto_nav_ui_set_phone_connection(MOTO_UI_PHONE_ONLINE);
+  auto state = base_state();
+  state.route_point_count = 2;
+  state.route_points[0] = {230, 60};
+  state.route_points[1] = {230, 250};
+  moto_nav_ui_set_state(&state);
+  pump(260);
+  const auto bare = capture();
+  state.road_point_count = 2;
+  state.road_polyline_count = 1;
+  state.road_polylines[0] = {0, 2, 0};
+  state.road_points[0] = {166, 425};
+  state.road_points[1] = {303, 425};
+  state.building_point_count = 6;
+  state.building_footprint_count = 1;
+  state.building_footprints[0] = {0, 6, 0};
+  const moto_ui_point_t points[] = {{160, 75}, {220, 75}, {220, 102},
+                                   {185, 102}, {185, 135}, {160, 135}};
+  std::copy(std::begin(points), std::end(points), std::begin(state.building_points));
+  moto_nav_ui_set_state(&state);
+  const auto populated = capture();
+  const auto same_pixel = [&](int x, int y) {
+    const auto index = (y * kWidth + x) * (LV_COLOR_DEPTH / 8);
+    return std::equal(bare.bytes.begin() + index, bare.bytes.begin() + index + LV_COLOR_DEPTH / 8,
+                      populated.bytes.begin() + index);
+  };
+  CHECK(!same_pixel(240, 425));  // road near the bottom of the round display
+  CHECK(!same_pixel(171, 111));  // the building is filled, not just outlined
+  CHECK(same_pixel(207, 120));   // the concave cutout is still open map
+}
+
+void test_hidden_display_page_falls_back_to_navigation() {
+  moto_nav_ui_set_music_page_enabled(1);
+  moto_nav_ui_set_page_order(3U | (1U << 2U)); // Music, Speed; Compass hidden.
+  moto_nav_ui_set_page(MOTO_UI_PAGE_MUSIC);
+  CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_MUSIC);
+  moto_nav_ui_set_page(MOTO_UI_PAGE_COMPASS);
+  CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_NAVIGATION);
+  moto_nav_ui_set_page(MOTO_UI_PAGE_SPEED);
+  CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_SPEED);
+  moto_nav_ui_set_page_order(0);
+  CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_NAVIGATION);
+  moto_nav_ui_set_page_order(1U | (2U << 2U) | (3U << 4U));
+}
+
+lv_indev_data_t touch_sample{};
+
+void read_test_touch(lv_indev_t*, lv_indev_data_t* data) {
+  data->point = touch_sample.point;
+  data->state = touch_sample.state;
+}
+
+void test_display_swipes_follow_visible_page_order() {
+  moto_nav_ui_set_music_page_enabled(1);
+  moto_nav_ui_set_page_order(3U | (1U << 2U));  // Navigation, Music, Speed.
+  moto_nav_ui_set_page(MOTO_UI_PAGE_NAVIGATION);
+  auto* input = lv_indev_create();
+  lv_indev_set_type(input, LV_INDEV_TYPE_POINTER);
+  lv_indev_set_read_cb(input, read_test_touch);
+  lv_indev_set_mode(input, LV_INDEV_MODE_EVENT);
+  const auto swipe = [input](bool left) {
+    touch_sample.state = LV_INDEV_STATE_PRESSED;
+    touch_sample.point = {left ? 310 : 150, 212};
+    lv_indev_read(input);
+    for(int i = 0; i < 8; ++i) {
+      touch_sample.point.x += left ? -20 : 20;
+      lv_indev_read(input);
+    }
+    touch_sample.state = LV_INDEV_STATE_RELEASED;
+    lv_indev_read(input);
+  };
+  swipe(false);
+  CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_NAVIGATION);
+  swipe(true);
+  CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_MUSIC);
+  swipe(true);
+  CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_SPEED);
+  swipe(true);
+  CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_SPEED);
+  swipe(false);
+  CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_MUSIC);
+  swipe(false);
+  CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_NAVIGATION);
+  lv_indev_delete(input);
+  moto_nav_ui_set_page_order(1U | (2U << 2U) | (3U << 4U));
+}
+
 void test_diagonal_map_pixels_are_independent_of_partial_buffer_height() {
   moto_nav_ui_set_reduce_motion(1);
   moto_nav_ui_set_phone_connection(MOTO_UI_PHONE_ONLINE);
@@ -439,6 +528,9 @@ int main(int argc, char **argv) {
   test_demo_mode_visual_contract();
   test_capacity_payloads_render_stably();
   test_motion_frames_interpolate_then_settle_without_residue();
+  test_map_extends_under_the_hud_and_fills_concave_buildings();
+  test_hidden_display_page_falls_back_to_navigation();
+  test_display_swipes_follow_visible_page_order();
   test_diagonal_map_pixels_are_independent_of_partial_buffer_height();
 
   // Terminal screens run last: they tear the full UI down.

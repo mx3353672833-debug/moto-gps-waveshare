@@ -23,7 +23,9 @@ constexpr lv_color_t kGraphite = LV_COLOR_MAKE(0x30, 0x35, 0x39);
 constexpr lv_color_t kRoadGray = LV_COLOR_MAKE(0x42, 0x47, 0x4B);
 constexpr lv_color_t kRoadMajor = LV_COLOR_MAKE(0x62, 0x69, 0x6D);
 constexpr lv_color_t kRoadMinor = LV_COLOR_MAKE(0x2B, 0x30, 0x33);
-constexpr lv_color_t kBuildingGray = LV_COLOR_MAKE(0x24, 0x29, 0x2C);
+constexpr lv_color_t kBuildingGray = LV_COLOR_MAKE(0x38, 0x3D, 0x40);
+constexpr lv_color_t kBuildingFill = LV_COLOR_MAKE(0x1D, 0x22, 0x25);
+constexpr lv_color_t kBuildingLandmarkFill = LV_COLOR_MAKE(0x2B, 0x33, 0x36);
 constexpr lv_color_t kBuildingLandmark = LV_COLOR_MAKE(0x38, 0x40, 0x44);
 constexpr lv_color_t kQuiet = LV_COLOR_MAKE(0x78, 0x7E, 0x7F);
 constexpr lv_color_t kSoft = LV_COLOR_MAKE(0xAE, 0xB2, 0xB0);
@@ -42,6 +44,8 @@ constexpr std::uint32_t kRouteMotionFrameMs = 25;
 static_assert(LV_DEF_REFR_PERIOD == kRouteMotionFrameMs,
               "LVGL refresh and map motion must use the same cadence");
 constexpr std::uint32_t kConnectionSuccessHoldMs = 920;
+constexpr std::uint8_t kDefaultPageOrder = MOTO_UI_PAGE_SPEED |
+    (MOTO_UI_PAGE_COMPASS << 2U) | (MOTO_UI_PAGE_MUSIC << 4U);
 
 enum class LifecycleVisual : std::uint8_t {
     Hidden = 0,
@@ -68,6 +72,8 @@ constexpr double px(double value) {
 struct MapPolyline {
     const lv_point_precise_t *points = nullptr;
     std::uint16_t count = 0;
+    const std::uint8_t *triangles = nullptr;
+    std::uint16_t triangle_index_count = 0;
 };
 
 struct Ui {
@@ -77,10 +83,12 @@ struct Ui {
     lv_timer_t *page_dots_timer = nullptr;
     moto_ui_page_t page = MOTO_UI_PAGE_NAVIGATION;
     bool page_dots_visible = true;
+    std::uint8_t page_order = kDefaultPageOrder;
 
     lv_obj_t *nav_map = nullptr;
     lv_obj_t *nav_buildings[MOTO_UI_BUILDING_FOOTPRINT_CAPACITY]{};
     MapPolyline nav_building_lines[MOTO_UI_BUILDING_FOOTPRINT_CAPACITY]{};
+    std::uint8_t nav_building_triangles[MOTO_UI_BUILDING_POINT_CAPACITY * 3]{};
     lv_point_precise_t nav_building_points[
         MOTO_UI_BUILDING_POINT_CAPACITY +
         MOTO_UI_BUILDING_FOOTPRINT_CAPACITY]{};
@@ -193,6 +201,7 @@ void reset_ui_state() {
     std::memset(&ui, 0, sizeof(ui));
     ui.page = MOTO_UI_PAGE_NAVIGATION;
     ui.page_dots_visible = true;
+    ui.page_order = kDefaultPageOrder;
     ui.nav_maneuver_type = MOTO_MANEUVER_STRAIGHT;
     ui.phone_connection = MOTO_UI_PHONE_OFFLINE;
     ui.lifecycle_visual = LifecycleVisual::Hidden;
@@ -274,15 +283,37 @@ void draw_vehicle_marker(lv_event_t *event) {
     lv_draw_triangle(layer, &triangle);
 }
 
+int visible_pages(moto_ui_page_t (&pages)[MOTO_UI_PAGE_COUNT]) {
+    pages[0] = MOTO_UI_PAGE_NAVIGATION;
+    int count = 1;
+    unsigned seen = 0U;
+    for(unsigned shift = 0; shift <= 4; shift += 2) {
+        const auto page = static_cast<moto_ui_page_t>((ui.page_order >> shift) & 3U);
+        if(page == MOTO_UI_PAGE_NAVIGATION) break;
+        if((seen & (1U << page)) != 0U ||
+           (page == MOTO_UI_PAGE_MUSIC && !ui.music_page_enabled)) continue;
+        seen |= 1U << page;
+        pages[count++] = page;
+    }
+    return count;
+}
+
+bool page_visible(moto_ui_page_t page) {
+    moto_ui_page_t pages[MOTO_UI_PAGE_COUNT];
+    const int count = visible_pages(pages);
+    return std::find(pages, pages + count, page) != pages + count;
+}
+
 void update_page_dots() {
+    moto_ui_page_t pages[MOTO_UI_PAGE_COUNT];
+    const int count = visible_pages(pages);
     for(int i = 0; i < MOTO_UI_PAGE_COUNT; ++i) {
-        const bool active = i == static_cast<int>(ui.page);
+        const bool active = i < count && pages[i] == ui.page;
         lv_obj_set_size(ui.page_dots[i], px(active ? 16 : 5), px(5));
         lv_obj_set_style_radius(ui.page_dots[i], px(3), 0);
         lv_obj_set_style_bg_color(ui.page_dots[i], active ? kWhite : kGraphite, 0);
-        lv_obj_set_x(ui.page_dots[i], px(145 + i * 22 - (active ? 5 : 0)));
-        const bool available = i != MOTO_UI_PAGE_MUSIC || ui.music_page_enabled;
-        if(ui.page_dots_visible && available) {
+        lv_obj_set_x(ui.page_dots[i], px(178 + (i * 2 - count + 1) * 11 - (active ? 5 : 0)));
+        if(ui.page_dots_visible && i < count && count > 1) {
             lv_obj_remove_flag(ui.page_dots[i], LV_OBJ_FLAG_HIDDEN);
         } else {
             lv_obj_add_flag(ui.page_dots[i], LV_OBJ_FLAG_HIDDEN);
@@ -323,9 +354,7 @@ void install_interaction_wake(lv_obj_t *object) {
 
 void show_page(moto_ui_page_t page, bool reveal_on_same_page = false) {
     if(page < MOTO_UI_PAGE_NAVIGATION || page >= MOTO_UI_PAGE_COUNT) return;
-    if(page == MOTO_UI_PAGE_MUSIC && !ui.music_page_enabled) {
-        page = MOTO_UI_PAGE_NAVIGATION;
-    }
+    if(!page_visible(page)) page = MOTO_UI_PAGE_NAVIGATION;
     const bool changed = page != ui.page;
     ui.page = page;
     for(int i = 0; i < MOTO_UI_PAGE_COUNT; ++i) {
@@ -345,19 +374,16 @@ void gesture_event(lv_event_t *) {
     lv_indev_t *indev = lv_indev_active();
     if(indev == nullptr) return;
     const lv_dir_t direction = lv_indev_get_gesture_dir(indev);
-    int next = static_cast<int>(ui.page);
-    if(direction == LV_DIR_LEFT) {
-        next = (next + 1) % MOTO_UI_PAGE_COUNT;
-    } else if(direction == LV_DIR_RIGHT) {
-        next = (next + MOTO_UI_PAGE_COUNT - 1) % MOTO_UI_PAGE_COUNT;
-    } else {
+    if(direction != LV_DIR_LEFT && direction != LV_DIR_RIGHT) return;
+    moto_ui_page_t pages[MOTO_UI_PAGE_COUNT];
+    const int count = visible_pages(pages);
+    const int current = static_cast<int>(std::find(pages, pages + count, ui.page) - pages);
+    const int next = current + (direction == LV_DIR_LEFT ? 1 : -1);
+    if(next < 0 || next >= count) {
+        reveal_page_dots();
         return;
     }
-    if(!ui.music_page_enabled && next == MOTO_UI_PAGE_MUSIC) {
-        next = direction == LV_DIR_LEFT ? MOTO_UI_PAGE_NAVIGATION
-                                        : MOTO_UI_PAGE_COMPASS;
-    }
-    const auto requested = static_cast<moto_ui_page_t>(next);
+    const auto requested = pages[next];
     if(ui.page_callback != nullptr) {
         ui.page_callback(requested, ui.page_callback_context);
     } else {
@@ -438,6 +464,20 @@ void draw_map_polyline(lv_event_t *event) {
     lv_draw_line_dsc_init(&line);
     line.base.layer = layer;
     lv_obj_init_draw_line_dsc(object, LV_PART_MAIN, &line);
+    if(polyline->triangle_index_count != 0) {
+        lv_draw_triangle_dsc_t fill;
+        lv_draw_triangle_dsc_init(&fill);
+        fill.color = lv_obj_get_style_bg_color(object, LV_PART_MAIN);
+        fill.opa = LV_OPA_COVER;
+        for(std::uint16_t i = 0; i < polyline->triangle_index_count; i += 3) {
+            for(int corner = 0; corner < 3; ++corner) {
+                fill.p[corner] = polyline->points[polyline->triangles[i + corner]];
+                fill.p[corner].x += object_area.x1;
+                fill.p[corner].y += object_area.y1;
+            }
+            lv_draw_triangle(layer, &fill);
+        }
+    }
     for(std::uint16_t index = 1; index < polyline->count; ++index) {
         line.p1 = polyline->points[index - 1];
         line.p2 = polyline->points[index];
@@ -515,11 +555,65 @@ bool apply_road_geometry_frame(bool rebind_lines = true) {
     return pixels_changed || rebind_lines;
 }
 
+// Ear clipping preserves L/U-shaped footprints. Compute topology only when
+// the map window changes; rotate the same vertices with the existing motion
+// interpolation. Degenerate rings keep their outline instead of a fake fill.
+std::uint16_t triangulate_footprint(const lv_point_precise_t *points,
+                                   std::uint8_t count, std::uint8_t *output) {
+    std::uint8_t remaining[MOTO_UI_BUILDING_POINT_CAPACITY];
+    const auto cross = [&](std::uint8_t a, std::uint8_t b, std::uint8_t c) {
+        const auto x = static_cast<std::int64_t>(points[b].x - points[a].x);
+        const auto y = static_cast<std::int64_t>(points[b].y - points[a].y);
+        return x * (points[c].y - points[a].y) - y * (points[c].x - points[a].x);
+    };
+    std::int64_t area = 0;
+    for(std::uint8_t i = 0; i < count; ++i) {
+        remaining[i] = i;
+        area += cross(0, i, static_cast<std::uint8_t>((i + 1) % count));
+    }
+    if(area == 0) return 0;
+    const int winding = area > 0 ? 1 : -1;
+    std::uint16_t written = 0;
+    for(int length = count; length >= 3;) {
+        bool found = false;
+        for(int i = 0; i < length; ++i) {
+            const auto a = remaining[(i + length - 1) % length];
+            const auto b = remaining[i];
+            const auto c = remaining[(i + 1) % length];
+            const auto turn = winding * cross(a, b, c);
+            if(turn < 0) continue;
+            if(turn != 0) {
+                bool contains_vertex = false;
+                for(int k = 0; k < length; ++k) {
+                    const auto q = remaining[k];
+                    if(q == a || q == b || q == c) continue;
+                    if(winding * cross(a, b, q) >= 0 && winding * cross(b, c, q) >= 0 &&
+                       winding * cross(c, a, q) >= 0) {
+                        contains_vertex = true;
+                        break;
+                    }
+                }
+                if(contains_vertex) continue;
+                output[written++] = a;
+                output[written++] = b;
+                output[written++] = c;
+            }
+            for(int j = i + 1; j < length; ++j) remaining[j - 1] = remaining[j];
+            --length;
+            found = true;
+            break;
+        }
+        if(!found) return 0;
+    }
+    return written;
+}
+
 bool apply_building_geometry_frame(bool rebind_lines = true) {
     if(ui.nav_building_point_count < 3 ||
        ui.nav_building_footprint_count == 0) return false;
     bool pixels_changed = false;
     std::size_t packed_index = 0;
+    std::size_t triangle_offset = 0;
     for(std::uint8_t footprint_index = 0;
         footprint_index < ui.nav_building_footprint_count;
         ++footprint_index) {
@@ -545,10 +639,13 @@ bool apply_building_geometry_frame(bool rebind_lines = true) {
             ui.nav_building_points[packed_index].y != closing.y;
         ui.nav_building_points[packed_index] = closing;
         if(rebind_lines) {
-            set_map_polyline_points(
-                ui.nav_buildings[footprint_index],
-                &ui.nav_building_points[packed_index - span.point_count],
-                span.point_count + 1U);
+            const auto *points = &ui.nav_building_points[packed_index - span.point_count];
+            auto &outline = ui.nav_building_lines[footprint_index];
+            auto *triangles = &ui.nav_building_triangles[triangle_offset];
+            outline.triangles = triangles;
+            outline.triangle_index_count = triangulate_footprint(points, span.point_count, triangles);
+            triangle_offset += outline.triangle_index_count;
+            set_map_polyline_points(ui.nav_buildings[footprint_index], points, span.point_count + 1U);
         }
         ++packed_index;
     }
@@ -740,8 +837,9 @@ void update_building_geometry(const moto_ui_state_t *state) {
                 lv_obj_set_style_line_color(
                     ui.nav_buildings[i],
                     landmark ? kBuildingLandmark : kBuildingGray, 0);
-                lv_obj_set_style_line_width(
-                    ui.nav_buildings[i], px(landmark ? 2 : 1), 0);
+                lv_obj_set_style_bg_color(ui.nav_buildings[i],
+                    landmark ? kBuildingLandmarkFill : kBuildingFill, 0);
+                lv_obj_set_style_line_width(ui.nav_buildings[i], px(1), 0);
                 lv_obj_remove_flag(ui.nav_buildings[i], LV_OBJ_FLAG_HIDDEN);
             } else {
                 lv_obj_add_flag(ui.nav_buildings[i], LV_OBJ_FLAG_HIDDEN);
@@ -1531,16 +1629,14 @@ void create_navigation_page() {
     // phone guidance with the built-in fixture while riding.
     lv_obj_add_flag(ui.nav_map, LV_OBJ_FLAG_EVENT_BUBBLE);
     lv_obj_add_flag(ui.nav_map, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_height(ui.nav_map, px(232));
 
-    // Real building footprints are quiet closed outlines beneath both roads
-    // and the selected route. No inferred rectangles or decorative fill is
-    // generated on-device.
+    // Draw the real footprints as a quiet fill and outline below streets
+    // and route guidance. No extra geometry is sent over BLE.
     for(std::uint8_t i = 0;
         i < MOTO_UI_BUILDING_FOOTPRINT_CAPACITY; ++i) {
         ui.nav_buildings[i] = create_map_polyline(ui.nav_map,
                                                   ui.nav_building_lines[i]);
-        lv_obj_set_size(ui.nav_buildings[i], MOTO_UI_CANVAS_WIDTH, px(232));
+        lv_obj_set_size(ui.nav_buildings[i], MOTO_UI_CANVAS_WIDTH, MOTO_UI_CANVAS_HEIGHT);
         lv_obj_set_style_line_width(ui.nav_buildings[i], px(1), 0);
         lv_obj_set_style_line_color(ui.nav_buildings[i], kBuildingGray, 0);
         lv_obj_set_style_line_opa(ui.nav_buildings[i], LV_OPA_COVER, 0);
@@ -1554,7 +1650,7 @@ void create_navigation_page() {
     // future online provider must simplify its response to the same limit.
     for(std::uint8_t i = 0; i < MOTO_UI_ROAD_POLYLINE_CAPACITY; ++i) {
         ui.nav_roads[i] = create_map_polyline(ui.nav_map, ui.nav_road_lines[i]);
-        lv_obj_set_size(ui.nav_roads[i], MOTO_UI_CANVAS_WIDTH, px(232));
+        lv_obj_set_size(ui.nav_roads[i], MOTO_UI_CANVAS_WIDTH, MOTO_UI_CANVAS_HEIGHT);
         lv_obj_set_style_line_width(ui.nav_roads[i], px(3), 0);
         lv_obj_set_style_line_color(ui.nav_roads[i], kRoadGray, 0);
         lv_obj_set_style_line_opa(ui.nav_roads[i], LV_OPA_COVER, 0);
@@ -1563,12 +1659,12 @@ void create_navigation_page() {
     }
 
     ui.nav_route_shadow = create_map_polyline(ui.nav_map, ui.nav_route_shadow_line);
-    lv_obj_set_size(ui.nav_route_shadow, MOTO_UI_CANVAS_WIDTH, px(232));
+    lv_obj_set_size(ui.nav_route_shadow, MOTO_UI_CANVAS_WIDTH, MOTO_UI_CANVAS_HEIGHT);
     lv_obj_set_style_line_width(ui.nav_route_shadow, px(13), 0);
     lv_obj_set_style_line_color(ui.nav_route_shadow, kGraphite, 0);
     lv_obj_set_style_line_rounded(ui.nav_route_shadow, true, 0);
     ui.nav_route = create_map_polyline(ui.nav_map, ui.nav_route_line);
-    lv_obj_set_size(ui.nav_route, MOTO_UI_CANVAS_WIDTH, px(232));
+    lv_obj_set_size(ui.nav_route, MOTO_UI_CANVAS_WIDTH, MOTO_UI_CANVAS_HEIGHT);
     lv_obj_set_style_line_width(ui.nav_route, px(6), 0);
     lv_obj_set_style_line_color(ui.nav_route, kWhite, 0);
     lv_obj_set_style_line_rounded(ui.nav_route, true, 0);
@@ -1589,9 +1685,8 @@ void create_navigation_page() {
     lv_obj_set_style_text_align(ui.nav_status, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(ui.nav_status, LV_ALIGN_TOP_MID, 0, px(16));
 
-    // The next action is the navigation page's single visual hero. The short
-    // road window above is deliberately quieter and contains no fake side
-    // streets; this standard symbol must be understood in one glance.
+    // Navigation instructions sit directly over the edge-to-edge map. Only
+    // the icon, glyphs and progress stroke cover underlying map pixels.
     ui.nav_maneuver = lv_obj_create(page);
     lv_obj_remove_style_all(ui.nav_maneuver);
     lv_obj_set_size(ui.nav_maneuver, px(116), px(108));
@@ -1632,7 +1727,7 @@ void create_navigation_page() {
     lv_obj_set_style_arc_color(ui.nav_progress, kGraphite, LV_PART_MAIN);
     lv_obj_set_style_arc_width(ui.nav_progress, px(4), LV_PART_INDICATOR);
     lv_obj_set_style_arc_color(ui.nav_progress, kIce, LV_PART_INDICATOR);
-    lv_obj_move_to_index(ui.nav_progress, 0);
+    lv_obj_set_style_bg_opa(ui.nav_progress, LV_OPA_TRANSP, LV_PART_MAIN);
 
     // Connection lifecycle overlay. The composition follows the same circular
     // safe area as the navigation instrument and intentionally uses one hero
@@ -2015,7 +2110,9 @@ extern "C" void moto_nav_ui_set_state(const moto_ui_state_t *state) {
 }
 
 extern "C" void moto_nav_ui_set_motion_state(const moto_ui_state_t *state) {
-    if(state == nullptr || ui.screen == nullptr || state->page != ui.page) return;
+    if(state == nullptr || ui.screen == nullptr) return;
+    const auto page = page_visible(state->page) ? state->page : MOTO_UI_PAGE_NAVIGATION;
+    if(page != ui.page) return;
     // QMI8658 samples arrive at high frequency. Only the route polyline or
     // compass rose actually changes with yaw; labels, arcs and hidden pages
     // remain untouched so LVGL submits a small, bounded dirty region.
@@ -2095,6 +2192,13 @@ extern "C" void moto_nav_ui_set_music_state(const moto_music_state_t *state) {
     ui.music.track_title = ui.music_title_text;
     ui.music.artist_name = ui.music_artist_text;
     update_music_view();
+}
+
+extern "C" void moto_nav_ui_set_page_order(uint8_t packed_order) {
+    if(ui.screen == nullptr || ui.page_order == packed_order) return;
+    ui.page_order = packed_order;
+    if(!page_visible(ui.page)) show_page(MOTO_UI_PAGE_NAVIGATION, true);
+    reveal_page_dots();
 }
 
 extern "C" void moto_nav_ui_set_music_page_enabled(uint8_t enabled) {

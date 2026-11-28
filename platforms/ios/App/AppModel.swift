@@ -2,10 +2,49 @@ import Combine
 import Foundation
 import MotoNavigationCore
 
+enum RoundDisplayPage: Int, CaseIterable, Codable, Identifiable {
+    case speed = 1, compass, music
+
+    var id: Int { rawValue }
+    var title: String {
+        switch self {
+        case .speed: return "码表"
+        case .compass: return "指南针"
+        case .music: return "音乐"
+        }
+    }
+}
+
+struct RoundDisplayPages: Codable, Equatable {
+    var order = RoundDisplayPage.allCases
+    var hidden: Set<RoundDisplayPage> = []
+
+    var packed: Int16 {
+        order.filter { !hidden.contains($0) }.enumerated().reduce(Int16(0)) {
+            $0 | (Int16($1.element.rawValue) << ($1.offset * 2))
+        }
+    }
+
+    static func load(from defaults: UserDefaults) -> Self {
+        guard let data = defaults.data(forKey: key),
+              let saved = try? JSONDecoder().decode(Self.self, from: data),
+              saved.order.count == RoundDisplayPage.allCases.count,
+              Set(saved.order) == Set(RoundDisplayPage.allCases) else { return Self() }
+        return saved
+    }
+
+    func save(to defaults: UserDefaults) {
+        if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.key) }
+    }
+
+    private static let key = "MotoGPS.RoundDisplayPages.v1"
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     @Published private(set) var navigation = MotoNavCoreBridge().snapshot
     @Published private(set) var device = BLEDeviceSnapshot()
+    @Published private(set) var displayPages = RoundDisplayPages.load(from: .standard)
     @Published private(set) var navigationFailure: String?
     @Published private(set) var isNavigationActive = false
     @Published private(set) var isDemoActive = false
@@ -46,6 +85,7 @@ final class AppModel: ObservableObject {
         mapGatewayBaseURL = gatewayBaseURL
         surroundingMap = SurroundingMapStore(baseURL: gatewayBaseURL)
         recentPlaces = Self.loadRecentPlaces()
+        bluetooth.displayPageOrder = displayPages.packed
 
         surroundingMap.onScene = { [weak self] scene in
             self?.bluetooth.sendMapScene(scene)
@@ -421,6 +461,26 @@ final class AppModel: ObservableObject {
             return
         }
         beginRoutePreviewRequestIfPossible()
+    }
+
+    func setDisplayPage(_ page: RoundDisplayPage, visible: Bool) {
+        var pages = displayPages
+        if visible { pages.hidden.remove(page) } else { pages.hidden.insert(page) }
+        saveDisplayPages(pages)
+    }
+
+    func moveDisplayPage(_ page: RoundDisplayPage, by offset: Int) {
+        var pages = displayPages
+        guard let index = pages.order.firstIndex(of: page),
+              pages.order.indices.contains(index + offset) else { return }
+        pages.order.swapAt(index, index + offset)
+        saveDisplayPages(pages)
+    }
+
+    private func saveDisplayPages(_ pages: RoundDisplayPages) {
+        displayPages = pages
+        pages.save(to: .standard)
+        bluetooth.displayPageOrder = pages.packed
     }
 
     func toggleDeviceConnection() {

@@ -14,6 +14,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.MyLocation
@@ -29,6 +31,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -43,6 +46,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -140,6 +145,33 @@ fun DeviceScreen(model: AppModel, actions: DeviceActions, onBack: () -> Unit) {
                     BleDeviceSnapshot.Connection.BluetoothUnavailable ->
                         ActionRow("打开蓝牙设置", Icons.Outlined.Settings, onClick = actions.openBluetoothSettings)
                     else -> ActionRow(connectionActionTitle, Icons.Default.Bluetooth, showChevron = false, onClick = model::toggleDeviceConnection)
+                }
+            }
+            section("display-pages", header = "圆屏页面", footer =
+                "列表从上到下，对应圆屏从左到右。关闭的页面会被跳过。" + when {
+                    !device.isReady -> "连接圆屏后自动同步。"
+                    !device.supportsDisplayPageOrder -> "请更新圆屏固件以同步页面设置。"
+                    else -> ""
+                }) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("导航")
+                    Text("固定第 1 页", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                model.displayPages.forEachIndexed { index, entry ->
+                    SectionDivider()
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(entry.page.title, Modifier.weight(1f))
+                        Switch(checked = entry.visible, onCheckedChange = { model.setDisplayPage(entry.page, it) },
+                            modifier = Modifier.semantics { contentDescription = entry.page.title })
+                        IconButton(onClick = { model.moveDisplayPage(entry.page, -1) }, enabled = index > 0) {
+                            Icon(Icons.Default.ArrowUpward, contentDescription = "上移${entry.page.title}")
+                        }
+                        IconButton(onClick = { model.moveDisplayPage(entry.page, 1) }, enabled = index < model.displayPages.lastIndex) {
+                            Icon(Icons.Default.ArrowDownward, contentDescription = "下移${entry.page.title}")
+                        }
+                    }
                 }
             }
             section(

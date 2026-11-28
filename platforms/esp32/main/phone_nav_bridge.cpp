@@ -332,6 +332,7 @@ void PhoneNavBridge::on_link_state(bool active) {
       phone_snapshot.network = moto::nav::NetworkState::Connecting;
     } else {
       phone_session_id_ = 0;
+      display_page_order_negotiated_ = false;
       phone_snapshot.network = moto::nav::NetworkState::Offline;
       phone_snapshot.gnss_stale = true;
       phone_snapshot.has_usable_fix = false;
@@ -526,9 +527,14 @@ moto::ble::AckStatus PhoneNavBridge::on_message(
             const std::lock_guard<std::mutex> lock(state_mutex_);
             phone_session_id_ = value.session_id;
             music_page_enabled_ = media;
+            display_page_order_negotiated_ = value.state == moto::ble::ConnectionState::Ready &&
+                (value.capabilities & moto::ble::CapabilityDisplayPageOrder) != 0U;
             switch (value.state) {
               case moto::ble::ConnectionState::Ready:
                 ui_phone_connection_ = MOTO_UI_PHONE_ONLINE;
+                if (!display_page_order_negotiated_) {
+                  page_order_ = moto::ble::kDefaultDisplayPageOrder;
+                }
                 break;
               case moto::ble::ConnectionState::Closing:
                 ui_phone_connection_ = MOTO_UI_PHONE_OFFLINE;
@@ -541,14 +547,21 @@ moto::ble::AckStatus PhoneNavBridge::on_message(
           }
           present_navigation();
         } else if constexpr (std::is_same_v<T, moto::ble::Heartbeat>) {
-          std::uint32_t phone_session_id = 0;
+          bool changed = false;
           {
             const std::lock_guard<std::mutex> lock(state_mutex_);
-            phone_session_id = phone_session_id_;
+            if (phone_session_id_ != 0 && value.session_id != phone_session_id_) {
+              return moto::ble::AckStatus::InvalidState;
+            }
+            if (display_page_order_negotiated_ && phone_session_id_ != 0 &&
+                ui_phone_connection_ == MOTO_UI_PHONE_ONLINE &&
+                (value.status_flags & moto::ble::kDisplayPageOrderPresent) != 0U) {
+              const auto order = static_cast<std::uint8_t>(value.status_flags & 0x3FU);
+              changed = page_order_ != order;
+              page_order_ = order;
+            }
           }
-          if (phone_session_id != 0 && value.session_id != phone_session_id) {
-            return moto::ble::AckStatus::InvalidState;
-          }
+          if (changed) present_navigation();
         } else if constexpr (
             std::is_same_v<T, moto::ble::NavigationSnapshot>) {
           consume_navigation(value);
@@ -939,6 +952,7 @@ void PhoneNavBridge::render_pending() {
       render_phone_connection_ = ui_phone_connection_;
       render_demo_active_ = demo_active_;
       render_music_page_enabled_ = music_page_enabled_;
+      render_page_order_ = page_order_;
     }
     if (media) {
       render_media_state_ = media_state_;
@@ -969,6 +983,7 @@ void PhoneNavBridge::render_pending() {
     moto_nav_ui_set_demo_active(render_demo_active_ ? 1U : 0U);
     moto_nav_ui_set_music_page_enabled(
         render_music_page_enabled_ ? 1U : 0U);
+    moto_nav_ui_set_page_order(render_page_order_);
     presenter_.apply_to_lvgl();
   } else if (motion) {
     moto_nav_ui_set_motion_state(&presenter_.ui_state());
