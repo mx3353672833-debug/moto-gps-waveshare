@@ -65,6 +65,9 @@ class BleProtocolEngine(
     private var handshake: BleHandshakeGate? = null
     private var sessionId = 0L
     private var peerCapabilities = 0L
+    var displayPageOrder = 57
+    val supportsDisplayPageOrder: Boolean
+        get() = peerCapabilities and BleHandshakeGate.CAPABILITY_DISPLAY_PAGE_ORDER != 0L
     private val heartbeatClock = BleSessionHeartbeatClock()
     private var lastValidDeviceFrameAtMs = 0L
     private var deviceHeartbeatTimeoutMs = 5_000L
@@ -498,7 +501,8 @@ class BleProtocolEngine(
                         fail("周边地图传输未确认，正在重新连接")
                         return@launch
                     }
-                    send(codec.encodeHeartbeat(sessionId, elapsed))
+                    send(codec.encodeHeartbeat(sessionId, elapsed,
+                        if (supportsDisplayPageOrder) displayPageOrder else -1))
                     flushPendingMapScene()
                 } catch (error: Exception) {
                     fail(error.message ?: "心跳编码失败")

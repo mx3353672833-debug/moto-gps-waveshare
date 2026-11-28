@@ -246,7 +246,8 @@ moto::ble::ConnectionStatus PhoneConnectionStatus(
                         moto::ble::CapabilityTouchCommands |
                         moto::ble::CapabilityMusicCommands |
                         moto::ble::CapabilityCommandAck |
-                        moto::ble::CapabilityMapScene;
+                        moto::ble::CapabilityMapScene |
+                        moto::ble::CapabilityDisplayPageOrder;
   status.session_id = session_id;
   status.max_frame_size =
       static_cast<std::uint16_t>(storage->maximum_frame_size);
@@ -443,12 +444,14 @@ moto::ble::ConnectionStatus PhoneConnectionStatus(
 
 - (NSArray<NSData *> *)encodeHeartbeatWithSessionID:(uint32_t)sessionID
                                          monotonicMs:(uint32_t)monotonicMs
+                                        displayPages:(int16_t)displayPages
                                                error:(NSError **)error {
   auto *storage = static_cast<CodecStorage *>(_storage);
   moto::ble::Heartbeat heartbeat;
   heartbeat.session_id = sessionID;
   heartbeat.monotonic_ms = monotonicMs;
-  heartbeat.status_flags = 0;
+  heartbeat.status_flags = displayPages < 0 ? 0 :
+      moto::ble::kDisplayPageOrderPresent | static_cast<std::uint16_t>(displayPages);
   return EncodeMessage(storage, moto::ble::Message{heartbeat}, 0, error);
 }
 

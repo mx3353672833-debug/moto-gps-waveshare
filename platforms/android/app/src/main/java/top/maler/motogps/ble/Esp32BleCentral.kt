@@ -42,6 +42,7 @@ data class BleDeviceSnapshot(
     val connection: Connection = Connection.Idle,
     val negotiatedProtocol: String = "--",
     val lastCommandId: Int? = null,
+    val supportsDisplayPageOrder: Boolean = false,
 ) {
     sealed interface Connection {
         data object Idle : Connection
@@ -120,7 +121,8 @@ class Esp32BleCentral(
             phase = Phase.READY
             reconnectAttempt = 0
             stageTimeoutJob?.cancel()
-            snapshot = snapshot.copy(connection = BleDeviceSnapshot.Connection.Connected(deviceName()), negotiatedProtocol = "V1")
+            snapshot = snapshot.copy(connection = BleDeviceSnapshot.Connection.Connected(deviceName()),
+                negotiatedProtocol = "V1", supportsDisplayPageOrder = engine.supportsDisplayPageOrder)
         }
         engine.onTransportError = { message -> recoverFromTransportError(message) }
         engine.onDeviceCommand = { command -> onDeviceCommand?.invoke(command) ?: BleCommandDisposition.UNSUPPORTED }
@@ -172,6 +174,7 @@ class Esp32BleCentral(
 
     fun sendNavigationSnapshot(state: NavCoreSnapshot) = engine.sendNavigationSnapshot(state)
     fun sendMediaState(state: BleMediaStateInput) = engine.sendMediaState(state)
+    fun setDisplayPageOrder(packed: Int) { engine.displayPageOrder = packed }
     fun sendMapScene(scene: BleMapSceneInput) = engine.sendMapScene(scene)
 
     // ------------------------------------------------------------- discovery

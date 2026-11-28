@@ -1,4 +1,6 @@
 import { createServer } from "node:http";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 
 import { validRequestId, validateRouteRequest } from "./validation.js";
 import { validateTileCoordinates } from "./map-tiles.js";
@@ -48,6 +50,37 @@ function sendJson(response, statusCode, body, allowedOrigin) {
   setCommonHeaders(response, allowedOrigin);
   response.statusCode = statusCode;
   response.end(JSON.stringify(body));
+}
+
+const gzipTile = promisify(gzip);
+
+function acceptsGzip(header) {
+  const weights = new Map(String(header ?? "").split(",").map((value) => {
+    const [encoding, ...params] = value.trim().toLowerCase().split(";");
+    const quality = params.find((param) => /^\s*q\s*=/.test(param));
+    return [encoding.trim(), quality === undefined ? 1 : Number(quality.split("=")[1])];
+  }));
+  const q = weights.get("gzip") ?? weights.get("*") ?? 0;
+  return q > 0 && q <= 1;
+}
+
+async function sendMapTile(request, response, body, allowedOrigin) {
+  const json = Buffer.from(JSON.stringify(body));
+  // Tiny/empty tiles and clients that opt out get the same plain JSON as before.
+  const compressed = json.length >= 1024 && acceptsGzip(request.headers["accept-encoding"])
+    ? await gzipTile(json, { level: 3 }).catch(() => null) : null;
+  if (response.destroyed) return;
+  setCommonHeaders(response, allowedOrigin);
+  response.setHeader("Vary", allowedOrigin ? "Origin, Accept-Encoding" : "Accept-Encoding");
+  response.statusCode = 200;
+  if (compressed && compressed.length < json.length) {
+    response.setHeader("Content-Encoding", "gzip");
+    response.setHeader("Content-Length", compressed.length);
+    response.end(compressed);
+  } else {
+    response.setHeader("Content-Length", json.length);
+    response.end(json);
+  }
 }
 
 function requestIdFrom(value) {
@@ -218,7 +251,8 @@ export function createGateway({
           if (typeof provider.searchCities !== "function") throw new BodyReadError("SERVER_MISCONFIGURED", "city search is unavailable");
           result = await provider.searchCities({ keywords });
         }
-        sendJson(response, 200, result, allowedOrigin);
+        if (isMapTile) await sendMapTile(request, response, result, allowedOrigin);
+        else sendJson(response, 200, result, allowedOrigin);
       } catch (error) {
         const publicError = safeError(error);
         if (publicError.code === "MAP_BUSY") response.setHeader("Retry-After", "5");

@@ -16,6 +16,21 @@ private actor MapTileTestLoader {
     }
 }
 
+private actor MapPackDownloadProbe {
+    private(set) var active = 0
+    private(set) var peak = 0
+    private(set) var fetched = Set<MapTileID>()
+
+    func fetch(_ tile: MapTileID) async throws -> Int64 {
+        active += 1
+        peak = max(peak, active)
+        fetched.insert(tile)
+        defer { active -= 1 }
+        try await Task.sleep(nanoseconds: 20_000_000)
+        return Int64(tile.x + 1)
+    }
+}
+
 private func mapTileTestData(_ tile: MapTileID, roadCount: Int = 1) throws -> Data {
     let roads = (0 ..< roadCount).map { index in
         OfflineMapRoad(osmWayID: Int64(index), roadClass: "residential", points: [
@@ -47,6 +62,25 @@ final class SurroundingMapStoreTests: XCTestCase {
         roads[0]["points_e6"] = [[91_000_000, -73_000_000], [40_000_100, -73_000_000]]
         object["roads"] = roads
         XCTAssertThrowsError(try MapTileDocument.decode(JSONSerialization.data(withJSONObject: object), expectedTile: tile))
+    }
+
+    func testPackDownloadLimitsConcurrencyAndReportsVerifiedTotals() async throws {
+        let tiles = (0 ..< 11).map { MapTileID(x: $0, y: 2) }
+        let probe = MapPackDownloadProbe()
+        var counts: [Int] = []
+        var totals: [Int64] = []
+        try await MapPackDownload.run(tiles, fetch: { try await probe.fetch($0) }) { count, bytes in
+            counts.append(count)
+            totals.append(bytes)
+        }
+        let peak = await probe.peak
+        let fetched = await probe.fetched
+        XCTAssertGreaterThan(peak, 1)
+        XCTAssertLessThanOrEqual(peak, 4)
+        XCTAssertEqual(fetched, Set(tiles))
+        XCTAssertEqual(counts, Array(1 ... tiles.count))
+        XCTAssertEqual(totals.sorted(), totals)
+        XCTAssertEqual(totals.last, 66)
     }
 
     func testConcurrentConsumersShareOneTileRequest() async throws {

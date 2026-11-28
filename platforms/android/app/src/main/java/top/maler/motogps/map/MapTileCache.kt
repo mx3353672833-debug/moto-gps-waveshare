@@ -177,7 +177,7 @@ class MapTileCache(
             mutex.withLock {
                 val now = System.currentTimeMillis()
                 bulkDelayMs = maxOf(0L, nextBulkRequestAtMs - now)
-                nextBulkRequestAtMs = now + bulkDelayMs + 250
+                nextBulkRequestAtMs = now + bulkDelayMs + 200
             }
             if (bulkDelayMs > 0) delay(bulkDelayMs)
             kotlin.coroutines.coroutineContext.ensureActive()

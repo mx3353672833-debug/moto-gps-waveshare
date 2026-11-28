@@ -289,9 +289,11 @@ Error validate(const ConnectionStatus& value) {
 }
 
 Error validate(const Heartbeat& value) {
-  return value.session_id == 0 || value.status_flags != 0
-             ? Error::OutOfRange
-             : Error::None;
+  const auto flags = value.status_flags;
+  const bool valid_flags = flags == 0 ||
+      ((flags & ~0x7FU) == 0 && (flags & kDisplayPageOrderPresent) != 0 &&
+       valid_display_page_order(static_cast<std::uint8_t>(flags & 0x3FU)));
+  return value.session_id == 0 || !valid_flags ? Error::OutOfRange : Error::None;
 }
 
 Error validate(const Ack& value) {

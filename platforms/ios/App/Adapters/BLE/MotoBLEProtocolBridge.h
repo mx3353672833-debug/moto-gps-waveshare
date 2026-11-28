@@ -145,6 +145,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (nullable NSArray<NSData *> *)encodeHeartbeatWithSessionID:(uint32_t)sessionID
                                                   monotonicMs:(uint32_t)monotonicMs
+                                                 displayPages:(int16_t)displayPages
                                                         error:(NSError **)error;
 
 - (nullable NSArray<NSData *> *)encodeAckForSequence:(uint16_t)sequence

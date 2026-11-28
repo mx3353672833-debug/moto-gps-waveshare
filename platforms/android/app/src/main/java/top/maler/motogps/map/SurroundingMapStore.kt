@@ -172,18 +172,34 @@ class SurroundingMapStore(
                 val id = resolveId()
                 if (downloadGeneration != current) return@launch
                 activeDownloadId = id
-                val tiles = cache.tiles(id)
+                val packCache = cache
+                val tiles = packCache.tiles(id)
                 var verifiedBytes = 0L
+                var completed = 0
+                var next = 0
                 reloadPacks()
-                tiles.forEachIndexed { index, tile ->
-                    ensureActive()
-                    cache.fetch(tile, refresh = false)
-                    ensureActive()
-                    if (downloadGeneration != current) return@launch
-                    downloadProgress = (index + 1).toDouble() / tiles.size
-                    verifiedBytes += cache.byteCount(tile)
-                    downloadMessage = "已下载 ${Formatter.formatShortFileSize(context, verifiedBytes)} · ${(downloadProgress * 100).toInt()}%"
+                // Workers inherit the main dispatcher: no suspension between
+                // claiming the next index or publishing progress updates.
+                coroutineScope {
+                    repeat(minOf(4, tiles.size)) {
+                        launch worker@{
+                            while (next < tiles.size) {
+                                ensureActive()
+                                val tile = tiles[next++]
+                                packCache.fetch(tile, refresh = false)
+                                val bytes = packCache.byteCount(tile)
+                                ensureActive()
+                                if (downloadGeneration != current) return@worker
+                                completed += 1
+                                verifiedBytes += bytes
+                                downloadProgress = completed.toDouble() / tiles.size
+                                val size = Formatter.formatShortFileSize(context, verifiedBytes)
+                                downloadMessage = "已下载 $size · ${(downloadProgress * 100).toInt()}%"
+                            }
+                        }
+                    }
                 }
+                if (downloadGeneration != current) return@launch
                 downloadMessage = "下载完成，可离线使用"
             } catch (error: CancellationException) {
                 if (downloadGeneration == current) downloadMessage = "下载已暂停，可继续下载"

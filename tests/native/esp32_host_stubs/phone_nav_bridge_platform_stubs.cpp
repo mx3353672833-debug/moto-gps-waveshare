@@ -33,6 +33,7 @@ moto_maneuver_t last_maneuver = MOTO_MANEUVER_STRAIGHT;
 uint32_t last_distance_to_maneuver_m = 0;
 moto_ui_phone_connection_t last_phone_connection = MOTO_UI_PHONE_OFFLINE;
 bool music_page_enabled = false;
+uint8_t display_page_order = 57;
 bool media_connected = false;
 bool media_playing = false;
 bool media_like_available = false;
@@ -125,6 +126,11 @@ extern "C" void moto_nav_ui_set_music_state(const moto_music_state_t* state) {
   media_title = state->track_title == nullptr ? "" : state->track_title;
   media_artist = state->artist_name == nullptr ? "" : state->artist_name;
 }
+extern "C" void moto_nav_ui_set_page_order(uint8_t packed_order) {
+  const std::lock_guard<std::mutex> lock(probe_mutex);
+  display_page_order = packed_order;
+}
+
 extern "C" void moto_nav_ui_set_music_page_enabled(uint8_t enabled) {
   const std::lock_guard<std::mutex> lock(probe_mutex);
   music_page_enabled = enabled != 0;
@@ -172,6 +178,7 @@ void reset_phone_nav_bridge_probe() {
   last_distance_to_maneuver_m = 0;
   last_phone_connection = MOTO_UI_PHONE_OFFLINE;
   music_page_enabled = false;
+  display_page_order = 57;
   media_connected = false;
   media_playing = false;
   media_like_available = false;
@@ -286,6 +293,11 @@ uint8_t phone_nav_bridge_last_building_class() {
 moto_ui_phone_connection_t phone_nav_bridge_last_phone_connection() {
   const std::lock_guard<std::mutex> lock(probe_mutex);
   return last_phone_connection;
+}
+
+uint8_t phone_nav_bridge_display_page_order() {
+  const std::lock_guard<std::mutex> lock(probe_mutex);
+  return display_page_order;
 }
 
 bool phone_nav_bridge_music_page_enabled() {

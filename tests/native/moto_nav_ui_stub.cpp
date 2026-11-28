@@ -44,6 +44,7 @@ extern "C" void moto_nav_ui_set_page_change_callback(
     void*) {}
 extern "C" void moto_nav_ui_set_music_state(const moto_music_state_t*) {}
 extern "C" void moto_nav_ui_set_music_page_enabled(uint8_t) {}
+extern "C" void moto_nav_ui_set_page_order(uint8_t) {}
 extern "C" void moto_nav_ui_set_music_command_callback(
     moto_music_command_callback_t,
     void*) {}

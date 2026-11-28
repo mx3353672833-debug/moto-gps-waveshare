@@ -163,6 +163,8 @@ void moto_nav_ui_set_page_change_callback(
     void *context);
 void moto_nav_ui_set_music_state(const moto_music_state_t *state);
 void moto_nav_ui_set_music_page_enabled(uint8_t enabled);
+/** Three packed 2-bit auxiliary page IDs, low bits first; zero ends the list. */
+void moto_nav_ui_set_page_order(uint8_t packed_order);
 void moto_nav_ui_set_music_command_callback(
     moto_music_command_callback_t callback,
     void *context);

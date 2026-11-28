@@ -233,8 +233,8 @@ class BleProtocolCodec(maximumFrameSize: Int) : AutoCloseable {
 
     fun encodePhoneReady(sessionId: Long) = frames(MotoNative.bleEncodePhoneStatus(liveHandle(), true, sessionId))
 
-    fun encodeHeartbeat(sessionId: Long, monotonicMs: Long) =
-        frames(MotoNative.bleEncodeHeartbeat(liveHandle(), sessionId, monotonicMs))
+    fun encodeHeartbeat(sessionId: Long, monotonicMs: Long, displayPages: Int = -1) =
+        frames(MotoNative.bleEncodeHeartbeat(liveHandle(), sessionId, monotonicMs, displayPages))
 
     fun encodeAck(sequence: Int, status: Int, commandId: Int) =
         frames(MotoNative.bleEncodeAck(liveHandle(), sequence, status, commandId))

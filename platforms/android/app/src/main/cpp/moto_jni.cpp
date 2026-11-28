@@ -631,7 +631,8 @@ ble::ConnectionStatus PhoneConnectionStatus(const CodecStorage* storage,
   status.capabilities = ble::CapabilityNavigation | ble::CapabilityRouteGeometry |
                         ble::CapabilityTraffic | ble::CapabilityMediaState |
                         ble::CapabilityTouchCommands | ble::CapabilityMusicCommands |
-                        ble::CapabilityCommandAck | ble::CapabilityMapScene;
+                        ble::CapabilityCommandAck | ble::CapabilityMapScene |
+                        ble::CapabilityDisplayPageOrder;
   status.session_id = session_id;
   status.max_frame_size = static_cast<std::uint16_t>(storage->maximum_frame_size);
   status.heartbeat_interval_ms = 1'000;
@@ -915,12 +916,13 @@ MOTO_JNI(jobjectArray, bleEncodePhoneStatus)(JNIEnv* env, jclass, jlong handle, 
 }
 
 MOTO_JNI(jobjectArray, bleEncodeHeartbeat)(JNIEnv* env, jclass, jlong handle, jlong session_id,
-                                           jlong monotonic_ms) {
+                                           jlong monotonic_ms, jint display_pages) {
   auto* storage = Codec(handle);
   ble::Heartbeat heartbeat;
   heartbeat.session_id = U32(session_id);
   heartbeat.monotonic_ms = static_cast<std::uint32_t>(monotonic_ms);
-  heartbeat.status_flags = 0;
+  heartbeat.status_flags = display_pages < 0 ? 0 :
+      ble::kDisplayPageOrderPresent | U16(display_pages);
   return EncodeMessage(env, storage, ble::Message{heartbeat}, 0);
 }
 

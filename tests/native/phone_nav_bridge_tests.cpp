@@ -532,6 +532,35 @@ void test_map_scene_atomically_replaces_roads_and_buildings_at_capacity() {
   CHECK(moto::test::phone_nav_bridge_last_building_footprint_count() == 0);
 }
 
+void test_page_order_only_applies_to_current_ready_session() {
+  using namespace moto::ble;
+  moto::test::reset_phone_nav_bridge_probe();
+  moto::nav::NavPresenter presenter;
+  PhoneNavBridge bridge(presenter);
+  bridge.on_link_state(true);
+  ConnectionStatus phone;
+  phone.session_id = 17;
+  phone.capabilities = CapabilityDisplayPageOrder;
+  const Heartbeat order{17, 500, kDisplayPageOrderPresent | 3U | (1U << 2U)};
+  CHECK(bridge.on_message(make_message(phone, 1)) == AckStatus::Ok);
+  CHECK(bridge.on_message(make_message(order, 2)) == AckStatus::Ok);
+  pump(bridge);
+  CHECK(moto::test::phone_nav_bridge_display_page_order() == kDefaultDisplayPageOrder);
+  phone.state = ConnectionState::Ready;
+  CHECK(bridge.on_message(make_message(phone, 3)) == AckStatus::Ok);
+  CHECK(bridge.on_message(make_message(order, 4)) == AckStatus::Ok);
+  pump(bridge);
+  CHECK(moto::test::phone_nav_bridge_display_page_order() == 7);
+  CHECK(bridge.on_message(make_message(Heartbeat{16, 501, kDisplayPageOrderPresent}, 5)) == AckStatus::InvalidState);
+  pump(bridge);
+  CHECK(moto::test::phone_nav_bridge_display_page_order() == 7);
+  phone.capabilities = 0;
+  CHECK(bridge.on_message(make_message(phone, 6)) == AckStatus::Ok);
+  CHECK(bridge.on_message(make_message(order, 7)) == AckStatus::Ok);
+  pump(bridge);
+  CHECK(moto::test::phone_nav_bridge_display_page_order() == kDefaultDisplayPageOrder);
+}
+
 void test_imu_presentation_preserves_40hz_phase_and_stale_course_is_ignored() {
   moto::test::reset_phone_nav_bridge_probe();
   moto::nav::NavPresenter presenter;
@@ -576,6 +605,7 @@ int main() {
   test_ios_demo_token_attaches_context_and_live_route_clears_it();
   test_map_scene_atomically_replaces_roads_and_buildings_at_capacity();
   test_imu_presentation_preserves_40hz_phase_and_stale_course_is_ignored();
+  test_page_order_only_applies_to_current_ready_session();
 
   if (failures != 0) {
     std::cerr << failures << " phone navigation bridge checks failed\n";

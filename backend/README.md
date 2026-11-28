@@ -125,8 +125,8 @@ MOTO_MAP_CACHE_MAX_BYTES=1073741824
 
 上游存储必须支持 HTTP Range。每次 Range 最长 10 秒、最多 8 MiB，忽略 Range 并返回
 整文件的 HTTP 200 会被拒绝；gzip 解压也有限额，不会整包下载全球归档。JSON 最大 8 MiB，
-总计最多 12,000 个要素、每要素 2,048 点、全瓦片 120,000 点。可在 HTTPS 反向代理启用
-JSON gzip，iOS URLSession 会处理 HTTP 解压。
+总计最多 12,000 个要素、每要素 2,048 点、全瓦片 120,000 点。地图瓦片 JSON 达到 1 KiB 时，
+网关按 `Accept-Encoding` 协商 gzip，仅在压缩能减小响应时发送 gzip；其他情况返回普通 JSON。
 
 **公共每日归档是过渡数据源，不是稳定生产托管承诺。**
 [Protomaps 官方下载说明](https://docs.protomaps.com/basemaps/downloads)建议复制到自己的

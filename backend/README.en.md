@@ -140,8 +140,9 @@ Clients cannot choose arbitrary upstream URLs.
 Upstream storage must support HTTP Range. Each Range request is limited to 10 seconds and 8 MiB.
 HTTP 200 whole-file responses that ignore Range are rejected, and gzip decompression is bounded;
 the global archive is never downloaded in full. JSON is limited to 8 MiB, 12,000 total features,
-2,048 points per feature and 120,000 points per tile. JSON gzip can be enabled at the HTTPS proxy;
-iOS URLSession handles HTTP decompression.
+2,048 points per feature and 120,000 points per tile. For tile JSON of at least 1 KiB the gateway
+negotiates gzip via `Accept-Encoding` and sends it only if it reduces response size; other
+responses use plain JSON.
 
 **Public daily archives are a transitional source, not a production availability guarantee.**
 The [official Protomaps download guidance](https://docs.protomaps.com/basemaps/downloads) recommends

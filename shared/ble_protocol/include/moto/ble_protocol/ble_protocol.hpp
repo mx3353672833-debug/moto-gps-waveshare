@@ -273,6 +273,7 @@ enum Capability : std::uint32_t {
   CapabilityMusicCommands = 1U << 5U,
   CapabilityCommandAck = 1U << 6U,
   CapabilityMapScene = 1U << 7U,
+  CapabilityDisplayPageOrder = 1U << 8U,
 };
 
 struct ConnectionStatus {
@@ -287,6 +288,24 @@ struct ConnectionStatus {
 
   bool operator==(const ConnectionStatus& rhs) const noexcept;
 };
+
+// Optional phone-to-device heartbeat extension, gated by the device capability.
+// Zero means no update. With the presence bit set, the three pairs encode the
+// visible auxiliary pages from left to right. Navigation is implicit and first.
+constexpr std::uint16_t kDisplayPageOrderPresent = 1U << 6U;
+constexpr std::uint8_t kDefaultDisplayPageOrder = 1U | (2U << 2U) | (3U << 4U);
+constexpr bool valid_display_page_order(std::uint8_t packed) noexcept {
+  if (packed > 0x3FU) return false;
+  unsigned seen = 0U;
+  bool end = false;
+  for (unsigned i = 0; i < 3; ++i) {
+    const unsigned page = (packed >> (i * 2U)) & 3U;
+    if (page == 0U) { end = true; continue; }
+    if (end || (seen & (1U << page)) != 0U) return false;
+    seen |= 1U << page;
+  }
+  return true;
+}
 
 struct Heartbeat {
   std::uint32_t session_id = 0;
