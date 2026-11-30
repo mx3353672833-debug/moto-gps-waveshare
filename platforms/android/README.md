@@ -8,6 +8,8 @@
 流程与 iOS 一致：搜索目的地 → 比较最多三条高德驾车路线 → 开始导航，路口指引、速度、
 周边道路与建筑通过 BLE 同步到圆屏。网关、蓝牙协议和导航状态机与 iOS 共用同一套实现。
 
+已发布 [Glimpse 0.4.1 安卓 APK](https://github.com/mx3353672833-debug/moto-gps-waveshare/releases/tag/v0.4.1)。安装后在设置中填写自己的 HTTPS 导航网关地址。
+
 ## 与 iOS 共用的部分
 
 | 模块 | 安卓实现 |

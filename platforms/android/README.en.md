@@ -11,6 +11,8 @@ routes → start navigating. Turn guidance, speed and the nearby road/building m
 synchronized to the round screen over BLE. Gateway, BLE protocol and navigation state
 machine are the same implementation iOS uses.
 
+[Download the Glimpse 0.4.1 Android APK](https://github.com/mx3353672833-debug/moto-gps-waveshare/releases/tag/v0.4.1). After installation, enter your own HTTPS navigation gateway in Settings.
+
 ## Shared with iOS
 
 | Area | Android implementation |

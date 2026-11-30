@@ -20,7 +20,7 @@
 
 ~~**欢迎一起共创 Glimpse。** 如果你基于这个项目做出了安卓 App，希望你愿意把源码也公开到 GitHub，让其他人能够学习、使用并一起维护。可以先在 [Issues](https://github.com/mx3353672833-debug/moto-gps-waveshare/issues) 聊想做的功能，再通过 Pull Request 贡献代码、修复或文档；请附上构建说明和已测试的机型。我们会保留贡献者署名，相关代码沿用项目现有许可。具体参与方式见 [安卓共创邀请](docs/ANDROID_AI_GUIDE.md#一起开发安卓版本)。~~
 
-**当前手机版为 Glimpse 0.4.1（iOS 构建 11，安卓构建 10）。** [下载本版](https://github.com/mx3353672833-debug/moto-gps-waveshare/releases/tag/v0.4.1)中的未签名 iPhone IPA 后可自行签名安装。安卓 App 和微雪圆屏固件可从源码编译。
+**当前手机版为 Glimpse 0.4.1（iOS 构建 11，安卓构建 10）。** [本版下载](https://github.com/mx3353672833-debug/moto-gps-waveshare/releases/tag/v0.4.1)提供安卓 APK 和需自行签名的 iPhone IPA。微雪圆屏固件可按教程从源码编译。
 教程包含设备选型、原厂备份、Xcode 个人签名、配对、演示与常见问题。
 
 **作者：Maler X · 署名 / 非商业使用 · 实验性样机**

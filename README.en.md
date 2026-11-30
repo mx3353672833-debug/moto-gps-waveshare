@@ -27,7 +27,7 @@ documentation through Pull Requests with build instructions and tested-device de
 contributor attribution, and the existing project licence still applies. See the
 [Android collaboration invitation](docs/ANDROID_AI_GUIDE.en.md#lets-build-the-android-version-together) for ways to join in.~~
 
-**Current phone release: Glimpse 0.4.1 (iOS build 11, Android build 10).** The [release](https://github.com/mx3353672833-debug/moto-gps-waveshare/releases/tag/v0.4.1) includes an unsigned iPhone IPA for user-side signing. Build the Android app and the Waveshare firmware from source.
+**Current phone release: Glimpse 0.4.1 (iOS build 11, Android build 10).** The [release](https://github.com/mx3353672833-debug/moto-gps-waveshare/releases/tag/v0.4.1) includes a signed Android APK and an unsigned iPhone IPA for user-side signing. Build the Waveshare firmware from source using the guide.
 The guide covers device selection, factory backup, Xcode personal signing, pairing, the demo and
 frequently asked questions.
 
