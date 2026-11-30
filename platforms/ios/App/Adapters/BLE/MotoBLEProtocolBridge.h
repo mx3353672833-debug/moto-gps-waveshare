@@ -51,6 +51,39 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, copy) NSString *artistName;
 @end
 
+typedef NS_ENUM(uint8_t, MotoBLECameraBrand) {
+  MotoBLECameraBrandUnknown = 0,
+  MotoBLECameraBrandDji = 1,
+  MotoBLECameraBrandInsta360 = 2,
+};
+
+typedef NS_ENUM(uint8_t, MotoBLECameraRecordingState) {
+  MotoBLECameraRecordingStateDisconnected = 0,
+  MotoBLECameraRecordingStateConnecting = 1,
+  MotoBLECameraRecordingStateUnavailable = 2,
+  MotoBLECameraRecordingStateIdle = 3,
+  MotoBLECameraRecordingStateRecording = 4,
+  MotoBLECameraRecordingStateStarting = 5,
+  MotoBLECameraRecordingStateStopping = 6,
+  MotoBLECameraRecordingStateIdleCommandFailed = 7,
+  MotoBLECameraRecordingStateRecordingCommandFailed = 8,
+  MotoBLECameraRecordingStateStatusUnknown = 9,
+  MotoBLECameraRecordingStateIdleFromCommand = 10,
+  MotoBLECameraRecordingStateRecordingFromCommand = 11,
+  MotoBLECameraRecordingStatePreRecording = 12,
+};
+
+@interface MotoBLEActionCameraStateInput : NSObject
+@property(nonatomic) MotoBLECameraBrand brand;
+@property(nonatomic) MotoBLECameraRecordingState state;
+/// Use 255 until the camera reports its battery percentage.
+@property(nonatomic) uint8_t batteryPercent;
+/// Use UINT32_MAX when the recording start time is unknown.
+@property(nonatomic) uint32_t elapsedSeconds;
+@property(nonatomic) uint32_t cameraToken;
+@property(nonatomic, copy) NSString *cameraName;
+@end
+
 @interface MotoBLEMapPointInput : NSObject
 @property(nonatomic) int32_t latitudeE6;
 @property(nonatomic) int32_t longitudeE6;
@@ -84,6 +117,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) uint16_t x;
 @property(nonatomic, readonly) uint16_t y;
 @property(nonatomic, readonly) uint32_t eventTimeMs;
+@property(nonatomic, readonly) int32_t browseLatitudeE6;
+@property(nonatomic, readonly) int32_t browseLongitudeE6;
+@property(nonatomic, readonly) uint32_t cameraToken;
 @end
 
 @interface MotoBLEConnectionStatus : NSObject
@@ -123,6 +159,14 @@ NS_ASSUME_NONNULL_BEGIN
 /// binary payload layouts are reimplemented in Swift.
 @interface MotoBLEProtocolCodec : NSObject
 @property(nonatomic, readonly) uint16_t lastEncodedSequence;
+@property(class, nonatomic, readonly) uint32_t displaySettingsCapability;
+@property(class, nonatomic, readonly) uint32_t cameraPreRecordingCapability;
+@property(class, nonatomic, readonly) uint32_t actionCameraCapability;
+@property(class, nonatomic, readonly) uint32_t mediaArtworkCapability;
+@property(class, nonatomic, readonly) uint8_t cameraStartRecordingCommand;
+@property(class, nonatomic, readonly) uint8_t cameraStopRecordingCommand;
+@property(class, nonatomic, readonly) uint8_t unknownCameraBatteryPercent;
+@property(class, nonatomic, readonly) uint32_t unknownCameraElapsedSeconds;
 
 + (NSString *)serviceUUIDString;
 + (NSString *)phoneToDeviceUUIDString;
@@ -161,6 +205,17 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (nullable NSArray<NSData *> *)encodeMediaState:(MotoBLEMediaStateInput *)state
                                            error:(NSError **)error;
+
+- (nullable NSArray<NSData *> *)encodeArtworkForTrack:(uint32_t)track
+                                            firstRow:(uint8_t)firstRow
+                                              pixels:(NSData *)pixels
+                                               error:(NSError **)error;
+
+- (nullable NSArray<NSData *> *)encodeDisplaySettingsWithBrightness:(uint8_t)brightness
+                                                           pageOrder:(uint16_t)pageOrder
+                                                               error:(NSError **)error;
+- (nullable NSArray<NSData *> *)encodeActionCameraState:(MotoBLEActionCameraStateInput *)state
+                                                  error:(NSError **)error;
 
 - (nullable NSArray<NSData *> *)encodeMapScene:(MotoBLEMapSceneInput *)scene
                                           error:(NSError **)error;

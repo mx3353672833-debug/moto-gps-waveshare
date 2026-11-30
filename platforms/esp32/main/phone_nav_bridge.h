@@ -55,14 +55,18 @@ class PhoneNavBridge {
         points{};
   };
 
+  static bool map_focus_changed(bool browsing, std::int32_t latitude_e6,
+                                std::int32_t longitude_e6, void* context);
   static void page_changed(moto_ui_page_t page, void* context);
   static void music_command(moto_music_command_t command, void* context);
+  static bool camera_command(bool recording, std::uint32_t token, void* context);
   static void demo_changed(uint8_t enabled, void* context);
 
   void consume_navigation(const moto::ble::NavigationSnapshot& input);
   moto::ble::AckStatus consume_geometry(
       const moto::ble::RouteGeometry& input);
   void consume_traffic(const moto::ble::TrafficDeviation& input);
+  moto::ble::AckStatus consume_artwork(const moto::ble::MediaArtwork& input);
   void consume_media(const moto::ble::MediaState& input);
   moto::ble::AckStatus consume_map_scene(const moto::ble::MapScene& input);
   // Requires state_mutex_. This helper never calls LVGL or the BLE sender.
@@ -78,7 +82,7 @@ class PhoneNavBridge {
 #endif
   void send_page_command(moto_ui_page_t page);
   void send_music_command(moto_music_command_t command);
-  void send_device_command(moto::ble::DeviceCommand command);
+  bool send_device_command(moto::ble::DeviceCommand command);
   void set_demo_active(bool active);
   // Fill an existing member in place. NavSnapshot contains the bounded map
   // window and is intentionally several kilobytes; returning one by value can
@@ -105,11 +109,26 @@ class PhoneNavBridge {
   moto_ui_phone_connection_t ui_phone_connection_ = MOTO_UI_PHONE_OFFLINE;
   moto::ble::MediaState media_state_{};
   moto::ble::MediaState render_media_state_{};
+  moto::ble::ActionCameraState camera_state_{};
+  moto::ble::ActionCameraState render_camera_state_{};
+  std::uint64_t camera_received_ms_ = 0;
+  bool camera_negotiated_ = false;
   bool music_page_enabled_ = false;
   bool render_music_page_enabled_ = false;
+  bool display_settings_negotiated_ = false;
+  bool artwork_negotiated_ = false;
+  bool pre_recording_negotiated_ = false;
+  bool has_extended_order_ = false;
+  bool render_extended_order_ = false;
+  std::uint8_t brightness_percent_ = 100;
+  std::uint16_t extended_order_ = 0;
+  std::uint64_t artwork_rows_ = 0;
+  moto::ble::Bytes artwork_staging_, artwork_, render_artwork_;
+  std::uint64_t page_selected_ms_ = 0;
   bool display_page_order_negotiated_ = false;
+  bool map_browse_negotiated_ = false;
   std::uint8_t page_order_ = moto::ble::kDefaultDisplayPageOrder;
-  std::uint8_t render_page_order_ = moto::ble::kDefaultDisplayPageOrder;
+  std::uint16_t render_page_order_ = moto::ble::kDefaultDisplayPageOrder;
   moto_ui_phone_connection_t render_phone_connection_ =
       MOTO_UI_PHONE_OFFLINE;
   bool render_demo_active_ = false;
@@ -117,6 +136,9 @@ class PhoneNavBridge {
     RenderNavigation = 1U << 0U,
     RenderMotion = 1U << 1U,
     RenderMedia = 1U << 2U,
+    RenderCamera = 1U << 3U,
+    RenderSettings = 1U << 4U,
+    RenderArtwork = 1U << 5U,
   };
   std::atomic<std::uint32_t> pending_render_flags_{0};
 #ifdef ESP_PLATFORM

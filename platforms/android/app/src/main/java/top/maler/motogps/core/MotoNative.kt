@@ -85,6 +85,9 @@ internal object MotoNative {
     @JvmStatic external fun bleLastError(handle: Long): String
     @JvmStatic external fun bleRouteToken(routeId: ByteArray): Long
     @JvmStatic external fun bleEncodePhoneStatus(handle: Long, ready: Boolean, sessionId: Long): Array<ByteArray>?
+    @JvmStatic external fun bleEncodeDisplaySettings(handle: Long, brightness: Int, order: Int): Array<ByteArray>?
+    @JvmStatic external fun bleEncodeArtwork(handle: Long, token: Long, row: Int, pixels: ByteArray): Array<ByteArray>?
+    @JvmStatic external fun bleEncodeCamera(handle: Long, brand: Int, phase: Int, battery: Int, seconds: Long, token: Long, name: ByteArray): Array<ByteArray>?
     @JvmStatic external fun bleEncodeHeartbeat(handle: Long, sessionId: Long, monotonicMs: Long, displayPages: Int): Array<ByteArray>?
     @JvmStatic external fun bleEncodeAck(handle: Long, sequence: Int, status: Int, commandId: Int): Array<ByteArray>?
 

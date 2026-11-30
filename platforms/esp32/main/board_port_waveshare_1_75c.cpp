@@ -61,8 +61,10 @@ constexpr std::uint8_t kAxp2101KeyTimingRegister = 0x27;
 constexpr std::uint8_t kAxp2101PowerOffTimingMask = 0x0C;
 lv_display_t* display = nullptr;
 esp_lcd_panel_handle_t panel = nullptr;
+esp_lcd_panel_io_handle_t panel_io = nullptr;
 i2c_master_dev_handle_t pmic = nullptr;
 bool display_revealed = false;
+uint8_t display_brightness_percent = 100;
 void* lvgl_extra_pool_storage = nullptr;
 
 struct TeSyncState {
@@ -754,6 +756,15 @@ esp_err_t initialize_power_control() {
       i2c_master_bus_add_device(bsp_i2c_get_handle(), &pmic_config, &pmic),
       kTag, "AXP2101 I2C device registration failed");
 
+  // Enable battery presence detection without changing charger current/voltage.
+  std::uint8_t detection = 0;
+  ESP_RETURN_ON_ERROR(read_pmic_register(0x68, &detection), kTag,
+                      "AXP2101 battery detection read failed");
+  if (!(detection & 1U)) {
+    ESP_RETURN_ON_ERROR(write_pmic_register(0x68, detection | 1U), kTag,
+                        "AXP2101 battery detection enable failed");
+  }
+
   // Normal operation shows the shutdown frame and requests software power-off
   // after three seconds. Configure the PMIC itself as a four-second fail-safe:
   // if the ESP task is wedged, continuing to hold PWR still switches the unit
@@ -853,7 +864,6 @@ extern "C" esp_err_t board_port_init(void) {
   ESP_LOGI(kTag, "LVGL intermediate-layer pool: %u KiB PSRAM",
            static_cast<unsigned>(kLvglExtraPoolBytes / 1024U));
 
-  esp_lcd_panel_io_handle_t panel_io = nullptr;
   ESP_RETURN_ON_ERROR(
       initialize_hidden_panel(MOTO_DISPLAY_WIDTH * kDrawBufferHeight *
                                   MOTO_DISPLAY_BITS_PER_PIXEL / 8,
@@ -935,6 +945,18 @@ extern "C" esp_err_t board_port_init(void) {
 
 extern "C" lv_display_t* board_port_get_display(void) { return display; }
 
+extern "C" esp_err_t board_port_set_brightness(uint8_t percent) {
+  if (percent < 1 || percent > 100) return ESP_ERR_INVALID_ARG;
+  if (percent == display_brightness_percent) return ESP_OK;
+  if (display_revealed) {
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_co5300_set_brightness(panel, percent),
+                        kTag, "setting AMOLED brightness");
+  }
+  display_brightness_percent = percent;
+  ESP_LOGI(kTag, "AMOLED brightness applied: %u%%", static_cast<unsigned>(percent));
+  return ESP_OK;
+}
+
 extern "C" esp_err_t board_port_reveal_display(void) {
   if (panel == nullptr || display == nullptr) {
     return ESP_ERR_INVALID_STATE;
@@ -948,7 +970,7 @@ extern "C" esp_err_t board_port_reveal_display(void) {
   // enable cannot overtake the framebuffer transfer.
   ESP_RETURN_ON_ERROR(esp_lcd_panel_disp_on_off(panel, true), kTag,
                       "could not reveal AMOLED");
-  ESP_RETURN_ON_ERROR(esp_lcd_panel_co5300_set_brightness(panel, 100), kTag,
+  ESP_RETURN_ON_ERROR(esp_lcd_panel_co5300_set_brightness(panel, display_brightness_percent), kTag,
                       "could not restore AMOLED brightness");
   display_revealed = true;
   start_te_probe_after_reveal();
@@ -974,17 +996,45 @@ extern "C" bool board_port_power_button_pressed(void) {
   return gpio_get_level(kPowerButtonGpio) != 0;
 }
 
+extern "C" esp_err_t board_port_read_battery(board_battery_t* battery) {
+  std::uint8_t status[2]{};
+  const std::uint8_t status_register = 0x00;
+  const esp_err_t result = i2c_master_transmit_receive(
+      pmic, &status_register, 1, status, sizeof(status), 100);
+  if (result != ESP_OK) return result;
+  battery->usb_present = (status[0] & 0x20U) && !(status[1] & 0x08U);
+  battery->charging = (status[1] >> 5U) == 1U;
+  battery->percent = -1;
+  std::uint8_t soc = 0;
+  if ((status[0] & 0x08U) && read_pmic_register(0xA4, &soc) == ESP_OK &&
+      soc <= 100) {
+    battery->percent = soc;
+  }
+  return ESP_OK;
+}
+
+extern "C" esp_err_t board_port_power_on_source(std::uint8_t* source) {
+  return read_pmic_register(0x20, source);
+}
+
+extern "C" esp_err_t board_port_wait_display_idle(void) {
+  // The SPI panel I/O drains all in-flight DMA before a parameter transfer.
+  // With no command or data it releases the bus without changing panel state.
+  return esp_lcd_panel_io_tx_param(panel_io, -1, nullptr, 0);
+}
+
+extern "C" esp_err_t board_port_set_panel_visible(bool visible) {
+  if (visible) return board_port_reveal_display();
+  if (!display_revealed) return ESP_OK;
+  ESP_RETURN_ON_ERROR(esp_lcd_panel_disp_on_off(panel, false), kTag,
+                      "could not blank AMOLED");
+  display_revealed = false;
+  return ESP_OK;
+}
+
 extern "C" esp_err_t board_port_power_off(void) {
   if (pmic == nullptr) {
     return ESP_ERR_INVALID_STATE;
-  }
-
-  if (panel != nullptr) {
-    const esp_err_t display_result = esp_lcd_panel_disp_on_off(panel, false);
-    if (display_result != ESP_OK) {
-      ESP_LOGW(kTag, "could not blank AMOLED before power-off: %s",
-               esp_err_to_name(display_result));
-    }
   }
 
   std::uint8_t common_config = 0;

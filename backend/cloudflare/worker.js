@@ -106,6 +106,8 @@ export default {
         return jsonError("RATE_LIMITED", "too many requests", 429, app.origin, { "Retry-After": "60" });
       }
       const headers = new Headers(request.headers);
+      // Supply plain JSON to the Workers HTTP bridge so it can negotiate compression.
+      headers.set("Accept-Encoding", "identity");
       // Never allow caller-supplied proxy headers to bypass the shared gateway's limiter.
       headers.set("X-Real-IP", address);
       headers.delete("X-Forwarded-For");

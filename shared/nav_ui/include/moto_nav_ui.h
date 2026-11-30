@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <stdbool.h>
 
 #define MOTO_UI_ROUTE_POINT_CAPACITY 24
 #define MOTO_UI_ROAD_POINT_CAPACITY 192
@@ -58,6 +59,7 @@ typedef enum {
     MOTO_UI_PAGE_SPEED,
     MOTO_UI_PAGE_COMPASS,
     MOTO_UI_PAGE_MUSIC,
+    MOTO_UI_PAGE_CAMERA,
     MOTO_UI_PAGE_COUNT,
 } moto_ui_page_t;
 
@@ -102,12 +104,54 @@ typedef struct {
 
 typedef void (*moto_music_command_callback_t)(moto_music_command_t command,
                                                void *context);
+
+typedef enum {
+    MOTO_CAMERA_DISCONNECTED = 0,
+    MOTO_CAMERA_CONNECTING,
+    MOTO_CAMERA_UNAVAILABLE,
+    MOTO_CAMERA_IDLE,
+    MOTO_CAMERA_RECORDING,
+    MOTO_CAMERA_STARTING,
+    MOTO_CAMERA_STOPPING,
+    MOTO_CAMERA_START_FAILED,
+    MOTO_CAMERA_STOP_FAILED,
+    MOTO_CAMERA_STATUS_UNKNOWN,
+    MOTO_CAMERA_IDLE_FROM_COMMAND,
+    MOTO_CAMERA_RECORDING_FROM_COMMAND,
+  MOTO_CAMERA_PRE_RECORDING,
+} moto_camera_phase_t;
+
+typedef struct {
+    const char *name;
+    moto_camera_phase_t phase;
+    int battery_percent; /* -1 when unknown */
+    uint32_t elapsed_seconds; /* UINT32_MAX when unknown */
+    uint32_t token;
+} moto_camera_state_t;
+
+typedef bool (*moto_camera_command_callback_t)(bool record, uint32_t token,
+                                                void *context);
 typedef void (*moto_page_change_callback_t)(moto_ui_page_t page,
                                              void *context);
 typedef void (*moto_demo_change_callback_t)(uint8_t enabled,
                                              void *context);
 
 typedef struct {
+    int32_t latitude_e6;
+    int32_t longitude_e6;
+    float pixels_per_meter;
+    float cos_latitude;
+    float sin_heading;
+    float cos_heading;
+} moto_ui_map_projection_t;
+
+typedef bool (*moto_map_focus_callback_t)(bool browsing, int32_t latitude_e6,
+                                         int32_t longitude_e6, void *context);
+void moto_nav_ui_set_map_focus_callback(moto_map_focus_callback_t callback, void *context);
+
+typedef struct {
+    moto_ui_map_projection_t map_projection;
+    bool moving_fix;
     moto_ui_page_t page;
     moto_ui_mode_t mode;
     moto_maneuver_t maneuver;
@@ -145,6 +189,9 @@ typedef struct {
 } moto_ui_state_t;
 
 void moto_nav_ui_create(void);
+void moto_nav_ui_set_battery(int percent, bool charging);
+void moto_nav_ui_show_charge_screen(void);
+void moto_nav_ui_update_charge_screen(int percent, bool charging, bool usb_present);
 /** Draw the monochrome power-on wordmark before the full UI is created. */
 void moto_nav_ui_show_boot_screen(void);
 /** Draw the final monochrome frame before the PMIC removes power. */
@@ -163,7 +210,14 @@ void moto_nav_ui_set_page_change_callback(
     void *context);
 void moto_nav_ui_set_music_state(const moto_music_state_t *state);
 void moto_nav_ui_set_music_page_enabled(uint8_t enabled);
-/** Three packed 2-bit auxiliary page IDs, low bits first; zero ends the list. */
+void moto_nav_ui_set_camera_state(const moto_camera_state_t *state);
+void moto_nav_ui_set_camera_command_callback(moto_camera_command_callback_t callback,
+                                             void *context);
+// Four three-bit page slots. Navigation is implicit and always first.
+void moto_nav_ui_set_display_order(uint16_t order);
+#define MOTO_ARTWORK_SIDE 40
+void moto_nav_ui_set_artwork(const uint8_t *rgb565_le);
+/** Legacy peer order with three 2-bit slots. */
 void moto_nav_ui_set_page_order(uint8_t packed_order);
 void moto_nav_ui_set_music_command_callback(
     moto_music_command_callback_t callback,

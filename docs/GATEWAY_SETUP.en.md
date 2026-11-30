@@ -4,7 +4,7 @@
 
 # Waveshare live navigation and surrounding maps: gateway configuration
 
-With a prebuilt IPA, enter this deployment’s HTTPS base URL in 网关设置 (Gateway settings) and save; no source edits or rebuild are required. See the [IPA guide](IOS_SIDELOAD.en.md). The `project.yml` setting below remains a build-time default; the address saved in the app takes precedence.
+With a prebuilt IPA, enter this deployment’s HTTPS base URL in 设置 → 导航网关 (Settings → Navigation gateway) and save; no source edits or rebuild are required. See the [IPA guide](IOS_SIDELOAD.en.md). The `project.yml` setting below remains a build-time default; the address saved in the app takes precedence.
 
 This page is the companion step to the [DIY guide](WAVESHARE_DIY_GUIDE.en.md). If you only want the
 App demo you can configure this later; searching for real destinations, candidate routes, off-route
@@ -165,7 +165,7 @@ manage it with systemd. First use `pwd` to confirm the repository's absolute pat
 
 ```ini
 [Unit]
-Description=MOTO GPS route gateway
+Description=Glimpse route gateway
 After=network-online.target
 Wants=network-online.target
 
@@ -243,7 +243,7 @@ regenerate the project and Run. Search for a nearby destination in the App, get 
 route, then start and end one navigation. Only that confirms that the phone's location, the public
 gateway, the actual key, the route request and the App's address all work together.
 
-"Maps and offline downloads" on home supports city/district search; after choosing a route, its
+"Offline maps" on home supports city/district search; after choosing a route, its
 surroundings can also be downloaded. Keep the App running; interrupted downloads can resume. Offline
 use relies on downloads, cache and the retained bundled Jinan base map. These supply only road and
 building backgrounds, not offline search, rerouting, live traffic, speed limits or countdowns.

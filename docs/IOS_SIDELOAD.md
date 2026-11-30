@@ -6,9 +6,9 @@
 本项目提供 **未签名 IPA**，由安装工具使用你自己的 Apple 账号重新签名。
 它不是 App Store / TestFlight 安装包，也不能直接点开安装。
 
-[下载侧载测试版](https://github.com/mx3353672833-debug/moto-gps-waveshare/releases/tag/v0.3.1-sideload)
+[下载侧载测试版](https://github.com/mx3353672833-debug/moto-gps-waveshare/releases/tag/v0.4.1)
 
-下载 `MOTO-GPS-0.3.1-6-unsigned.ipa`，`SHA256SUMS.txt` 用于核对文件完整性。
+下载 `Glimpse-0.4.1-11-unsigned.ipa`，`SHA256SUMS.txt` 用于核对文件完整性。
 源码和构建方式公开在本仓库；不要向作者或他人提供 Apple 账号密码、签名证书或配对文件。
 
 ## 通过 SideStore 安装
@@ -16,8 +16,8 @@
 1. 按 [SideStore 官方安装教程](https://docs.sidestore.io/docs/installation/install)在你的设备上安装 SideStore。
    首次准备需要电脑；Windows 用户也可以按其官方流程操作，不需要 Mac 编译本项目。
 2. 把 IPA 下载到 iPhone 的“文件”中，在 SideStore 的 My Apps 页面选择导入 IPA，用你自己的账号签名安装。
-3. 按系统提示信任开发者、开启开发者模式，并授予 MOTO GPS 蓝牙和定位权限。
-4. 进入 MOTO GPS 的“网关设置”，填写自己的 HTTPS 网关地址并保存。
+3. 按系统提示信任开发者、开启开发者模式，并授予 Glimpse 蓝牙和定位权限。
+4. 在 Glimpse 首页点“接入导航服务”（或右上角齿轮 →“设置”→“导航网关”），填写自己的 HTTPS 网关地址并保存。
 5. 用真实搜索、圆屏连接、锁屏后的定位更新和断线重连确认实际设备上的表现。
 
 SideStore 使用免费 Apple 账号时有应用数量和约 7 天签名有效期限制，需要刷新签名；
@@ -26,7 +26,7 @@ SideStore 使用免费 Apple 账号时有应用数量和约 7 天签名有效期
 
 ## 设置自己的网关
 
-第一次启动会显示“设置导航网关”，也可以点出发页左上角齿轮进入“网关设置”。
+第一次启动时首页会显示“接入导航服务”卡片；之后也可以点首页右上角齿轮 →“设置”→“导航网关”。
 
 - 自建服务器示例：`https://nav.example.com/moto-gps/api/`
 - Workers 示例：`https://moto-gps-gateway.YOUR-SUBDOMAIN.workers.dev/`
@@ -71,7 +71,7 @@ scripts/ios/build_sideload_ipa.sh
 需要重新签名之后才能在普通 iPhone 上运行。
 
 仓库的 **iOS sideload build** GitHub Actions 也执行 App 单元测试、离线网关界面测试和同一打包脚本。
-成功运行后，在 Artifacts 中下载 `MOTO-GPS-unsigned-IPA`（需 GitHub 登录），解压后得到 IPA 和校验文件。
+成功运行后，在 Artifacts 中下载 `Glimpse-unsigned-IPA`（需 GitHub 登录），解压后得到 IPA 和校验文件。
 公开 Release 则可直接下载。
 
 构建和模拟器测试只能确认程序能够编译、设置与请求切换逻辑正常，不替代 SideStore / LiveContainer

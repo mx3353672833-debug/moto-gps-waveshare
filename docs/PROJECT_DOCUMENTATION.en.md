@@ -2,7 +2,7 @@
 
 > English edition of the Chinese document. The Chinese file is authoritative if the two differ.
 
-# MOTO GPS documentation index
+# Glimpse documentation index
 
 When building the Waveshare edition for the first time, read these in order:
 

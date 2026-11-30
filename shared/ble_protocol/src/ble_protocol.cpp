@@ -238,7 +238,7 @@ bool valid_coordinate_system(CoordinateSystem system) {
 }
 
 bool valid_display_page(DisplayPage page) {
-  return enum_at_most(page, DisplayPage::Music);
+  return enum_at_most(page, DisplayPage::Camera);
 }
 
 bool valid_map_road_class(MapRoadClass road_class) {
@@ -262,9 +262,18 @@ bool valid_command_kind(DeviceCommandKind kind) {
     case DeviceCommandKind::MusicTogglePlayback:
     case DeviceCommandKind::MusicNext:
     case DeviceCommandKind::MusicLike:
+    case DeviceCommandKind::MapBrowse:
+    case DeviceCommandKind::MapFollow:
+    case DeviceCommandKind::CameraStartRecording:
+    case DeviceCommandKind::CameraStopRecording:
       return true;
   }
   return false;
+}
+
+bool is_camera_command(DeviceCommandKind kind) {
+  return kind == DeviceCommandKind::CameraStartRecording ||
+         kind == DeviceCommandKind::CameraStopRecording;
 }
 
 bool valid_geo_point(const GeoPointE6& point) {
@@ -476,9 +485,56 @@ Error validate(const MapScene& value) {
   return Error::None;
 }
 
+Error validate(const DisplaySettings& value) {
+  if (value.brightness_percent < 1 || value.brightness_percent > 100 ||
+      value.page_order > 0xfffU) return Error::OutOfRange;
+  unsigned seen = 0;
+  for (unsigned order = value.page_order; order; order >>= 3U) {
+    const unsigned page = order & 7U;
+    if (page < 1 || page > 4 || (seen & (1U << page))) return Error::OutOfRange;
+    seen |= 1U << page;
+  }
+  return Error::None;
+}
+
+Error validate(const MediaArtwork& value) {
+  const auto size = value.pixels.size();
+  if (!value.track_token || (size == 0 && value.first_row != 0) ||
+      size % kArtworkRowBytes || size > kArtworkRowBytes * kArtworkMaxChunkRows ||
+      value.first_row + size / kArtworkRowBytes > kArtworkSide) return Error::OutOfRange;
+  return Error::None;
+}
+
+Error validate(const ActionCameraState& value) {
+  if (!enum_at_most(value.brand, CameraBrand::Insta360) ||
+      !enum_at_most(value.state, CameraRecordingState::PreRecording)) {
+    return Error::InvalidEnum;
+  }
+  if (value.camera_name.size() > kMaxCameraNameBytes) {
+    return Error::StringTooLong;
+  }
+  if ((value.battery_percent > 100 &&
+       value.battery_percent != kUnknownCameraBatteryPercent) ||
+      (value.state != CameraRecordingState::Disconnected &&
+       value.brand == CameraBrand::Unknown) ||
+      (value.state >= CameraRecordingState::Idle && value.camera_token == 0)) {
+    return Error::OutOfRange;
+  }
+  return Error::None;
+}
+
 Error validate(const DeviceCommand& value) {
   if (!valid_command_kind(value.kind) || !valid_display_page(value.page)) {
     return Error::InvalidEnum;
+  }
+  if (value.kind == DeviceCommandKind::MapBrowse && !valid_geo_point(value.browse_focus))
+    return Error::OutOfRange;
+  if (is_camera_command(value.kind)) {
+    if (value.page != DisplayPage::Camera || value.camera_token == 0) {
+      return Error::OutOfRange;
+    }
+  } else if (value.camera_token != 0) {
+    return Error::OutOfRange;
   }
   return value.command_id == 0 ? Error::OutOfRange : Error::None;
 }
@@ -609,6 +665,20 @@ BytesResult encode_payload(const T& value) {
       writer.u8(static_cast<std::uint8_t>(building.building_class));
       write_points(building.points);
     }
+  } else if constexpr (std::is_same_v<T, DisplaySettings>) {
+    writer.u8(value.brightness_percent);
+    writer.u16(value.page_order);
+  } else if constexpr (std::is_same_v<T, MediaArtwork>) {
+    writer.u32(value.track_token);
+    writer.u8(value.first_row);
+    for (const auto byte : value.pixels) writer.u8(byte);
+  } else if constexpr (std::is_same_v<T, ActionCameraState>) {
+    writer.u8(static_cast<std::uint8_t>(value.brand));
+    writer.u8(static_cast<std::uint8_t>(value.state));
+    writer.u8(value.battery_percent);
+    writer.u32(value.elapsed_s);
+    writer.u32(value.camera_token);
+    writer.string_u8(value.camera_name);
   } else if constexpr (std::is_same_v<T, DeviceCommand>) {
     writer.u8(static_cast<std::uint8_t>(value.kind));
     writer.u16(value.command_id);
@@ -616,6 +686,12 @@ BytesResult encode_payload(const T& value) {
     writer.u16(value.x);
     writer.u16(value.y);
     writer.u32(value.event_time_ms);
+    if (value.kind == DeviceCommandKind::MapBrowse) {
+      writer.s32(value.browse_focus.latitude_e6);
+      writer.s32(value.browse_focus.longitude_e6);
+    } else if (is_camera_command(value.kind)) {
+      writer.u32(value.camera_token);
+    }
   }
   return {writer.take(), Error::None, 0};
 }
@@ -891,6 +967,45 @@ MessageResult decode_map_scene(ByteView payload) {
   return decoded_result(std::move(value), reader);
 }
 
+MessageResult decode_display_settings(ByteView payload) {
+  Reader reader(payload);
+  DisplaySettings value;
+  if (begin_payload(reader)) {
+    value.brightness_percent = reader.u8();
+    value.page_order = reader.u16();
+    reader.require_end();
+  }
+  return decoded_result(std::move(value), reader);
+}
+
+MessageResult decode_media_artwork(ByteView payload) {
+  Reader reader(payload);
+  MediaArtwork value;
+  if (begin_payload(reader)) {
+    value.track_token = reader.u32();
+    value.first_row = reader.u8();
+    if (reader.remaining() > kArtworkRowBytes * kArtworkMaxChunkRows)
+      reader.fail(Error::OutOfRange);
+    while (reader.ok() && reader.remaining()) value.pixels.push_back(reader.u8());
+  }
+  return decoded_result(std::move(value), reader);
+}
+
+MessageResult decode_action_camera_state(ByteView payload) {
+  Reader reader(payload);
+  ActionCameraState value;
+  if (begin_payload(reader)) {
+    value.brand = static_cast<CameraBrand>(reader.u8());
+    value.state = static_cast<CameraRecordingState>(reader.u8());
+    value.battery_percent = reader.u8();
+    value.elapsed_s = reader.u32();
+    value.camera_token = reader.u32();
+    value.camera_name = reader.string_u8(kMaxCameraNameBytes);
+    reader.require_end();
+  }
+  return decoded_result(std::move(value), reader);
+}
+
 MessageResult decode_device_command(ByteView payload) {
   Reader reader(payload);
   DeviceCommand value;
@@ -901,6 +1016,11 @@ MessageResult decode_device_command(ByteView payload) {
     value.x = reader.u16();
     value.y = reader.u16();
     value.event_time_ms = reader.u32();
+    if (value.kind == DeviceCommandKind::MapBrowse) {
+      value.browse_focus = {reader.s32(), reader.s32()};
+    } else if (is_camera_command(value.kind)) {
+      value.camera_token = reader.u32();
+    }
     reader.require_end();
   }
   return decoded_result(std::move(value), reader);
@@ -1433,6 +1553,13 @@ bool MediaState::operator==(const MediaState& rhs) const noexcept {
                   rhs.artist_name);
 }
 
+bool ActionCameraState::operator==(const ActionCameraState& rhs) const noexcept {
+  return std::tie(brand, state, battery_percent, elapsed_s, camera_token,
+                  camera_name) ==
+         std::tie(rhs.brand, rhs.state, rhs.battery_percent, rhs.elapsed_s,
+                  rhs.camera_token, rhs.camera_name);
+}
+
 bool MapRoadPolyline::operator==(
     const MapRoadPolyline& rhs) const noexcept {
   return road_class == rhs.road_class && points == rhs.points;
@@ -1451,9 +1578,10 @@ bool MapScene::operator==(const MapScene& rhs) const noexcept {
 }
 
 bool DeviceCommand::operator==(const DeviceCommand& rhs) const noexcept {
-  return std::tie(kind, command_id, page, x, y, event_time_ms) ==
+  return std::tie(kind, command_id, page, x, y, event_time_ms, browse_focus,
+                  camera_token) ==
          std::tie(rhs.kind, rhs.command_id, rhs.page, rhs.x, rhs.y,
-                  rhs.event_time_ms);
+                  rhs.event_time_ms, rhs.browse_focus, rhs.camera_token);
 }
 
 MessageType message_type(const Message& message) noexcept {
@@ -1476,6 +1604,12 @@ MessageType message_type(const Message& message) noexcept {
           return MessageType::MediaState;
         } else if constexpr (std::is_same_v<T, MapScene>) {
           return MessageType::MapScene;
+        } else if constexpr (std::is_same_v<T, ActionCameraState>) {
+          return MessageType::ActionCameraState;
+        } else if constexpr (std::is_same_v<T, DisplaySettings>) {
+          return MessageType::DisplaySettings;
+        } else if constexpr (std::is_same_v<T, MediaArtwork>) {
+          return MessageType::MediaArtwork;
         } else {
           return MessageType::DeviceCommand;
         }
@@ -1502,6 +1636,9 @@ MessageResult decode_message(MessageType type, ByteView payload) {
       return decode_traffic_deviation(payload);
     case MessageType::MediaState: return decode_media_state(payload);
     case MessageType::MapScene: return decode_map_scene(payload);
+    case MessageType::DisplaySettings: return decode_display_settings(payload);
+    case MessageType::MediaArtwork: return decode_media_artwork(payload);
+    case MessageType::ActionCameraState: return decode_action_camera_state(payload);
     case MessageType::DeviceCommand:
       return decode_device_command(payload);
   }

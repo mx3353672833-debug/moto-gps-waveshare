@@ -22,7 +22,7 @@ extern "C" void ble_store_config_init(void);
 
 namespace {
 constexpr char kTag[] = "moto_ble";
-constexpr char kDeviceName[] = "MOTO GPS";
+constexpr char kDeviceName[] = "Glimpse";
 
 // BLE_UUID128_INIT takes the Bluetooth little-endian byte representation.
 const ble_uuid128_t kServiceUuid = BLE_UUID128_INIT(
@@ -620,7 +620,12 @@ void BleNavTransport::send_connection_status(
                         moto::ble::CapabilityMusicCommands |
                         moto::ble::CapabilityCommandAck |
                         moto::ble::CapabilityMapScene |
-                        moto::ble::CapabilityDisplayPageOrder;
+                        moto::ble::CapabilityDisplayPageOrder |
+                        moto::ble::CapabilityMapBrowse |
+                        moto::ble::CapabilityActionCamera |
+                        moto::ble::CapabilityDisplaySettings |
+                        moto::ble::CapabilityMediaArtwork |
+                        moto::ble::CapabilityCameraPreRecording;
   status.session_id = session_id;
   status.max_frame_size =
       static_cast<std::uint16_t>(negotiated_frame_size());

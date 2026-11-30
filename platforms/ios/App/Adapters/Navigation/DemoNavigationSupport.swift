@@ -254,6 +254,13 @@ final class DemoNavigationRouteProvider: NavigationRouteProviding, @unchecked Se
         )
     }
 
+    #if DEBUG
+    /// The checked-in OSM route, for offline UI screenshots only.
+    static func designFixtureRoute() -> RoutePlan {
+        fallbackRoute(rerouted: false, generatedAtMs: 0)
+    }
+    #endif
+
     private static func fallbackRoute(rerouted: Bool, generatedAtMs: UInt64) -> RoutePlan {
         let cumulative = cumulativeDistances(points: JinanDemoFixture.routeGCJ02)
         let totalDistanceM = cumulative.last ?? 0

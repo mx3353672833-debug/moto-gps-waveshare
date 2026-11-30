@@ -7,6 +7,8 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
@@ -51,7 +53,8 @@ class UiSmokeTest {
     fun homeShowsSearchAndGatewaySetup() {
         compose.onNodeWithText("出发").assertExists()
         compose.onNodeWithTag("destination-search-field").assertExists()
-        compose.onNodeWithText("演示导航").assertExists()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("连接运动相机"))
+        compose.onNodeWithText("连接运动相机").assertExists()
         compose.onNodeWithText("我的圆屏").assertExists()
     }
 
@@ -66,21 +69,23 @@ class UiSmokeTest {
     }
 
     @Test
-    fun demoRideRunsOnTheSharedCoreAndEnds() {
-        compose.onNodeWithText("演示导航").performClick()
-        compose.waitUntilExactlyOneExists(hasText("正在演示"), 15_000)
-        compose.onNodeWithText("剩余路程").assertExists()
-        compose.onNodeWithText("演示位置").assertExists()
-        compose.onNodeWithTag("primary-navigation-action").performClick()
-        compose.waitUntilExactlyOneExists(hasText("出发"), 5_000)
+    fun opensCameraSelectionAndReturnsToHome() {
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("连接运动相机"))
+        compose.onNodeWithText("连接运动相机").performClick()
+        compose.onNodeWithText("DJI Osmo").assertExists()
+        compose.onNodeWithText("Insta360").assertExists()
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.onNodeWithText("出发").assertExists()
     }
 
     @Test
     fun deviceAndMapPagesOpen() {
         compose.onNodeWithTag("device-details-button").performClick()
         compose.onNodeWithTag("device-details-sheet").assertExists()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("音乐控制"))
         compose.onNodeWithText("音乐控制").assertExists()
         compose.onNodeWithContentDescription("返回").performClick()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("地图与离线下载"))
         compose.onNodeWithText("地图与离线下载").performClick()
         compose.onNodeWithTag("map-downloads-sheet").assertExists()
         compose.onNodeWithText("济南基础地图 · 随 App 提供").assertExists()

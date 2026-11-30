@@ -2,21 +2,24 @@
 
 > English edition of the Chinese document. The Chinese file is authoritative if the two differ.
 
-# MOTO GPS Waveshare edition features and user manual
+# Glimpse Waveshare edition features and user manual
 
 This manual corresponds to the repository's current Waveshare 1.75C firmware and iOS App. For a first
 build, read the [buying and installation guide](WAVESHARE_DIY_GUIDE.en.md) first; for service
 configuration see the [route gateway guide](GATEWAY_SETUP.en.md).
 
 Updated 2026-09-16. This is a development build; TestFlight and App Store downloads are not yet open.
-The redesigned native iOS interface groups search, recent places, "My round display", "Maps and offline
-downloads", "Demo navigation" and "Privacy and data" on the "Set off" home page. The B1 custom board
+The App has a new design: the top of the home screen is a live 3D render of the round display whose
+screen follows the real connection and navigation state; below it are the search field ("要去哪里？"),
+two shortcuts, "Action camera" and "Offline maps", and recent searches. Tap the status capsule under
+the display for "My round display"; the gear at the top right opens "Settings", which holds display
+pages, action camera, navigation gateway, privacy and data, and licences. The B1 custom board
 is on hold while work focuses on the Waveshare edition. English UI labels in this manual describe the
 current Chinese interface; they do not imply that the App has an English localisation.
 
-## Gateway settings
+## Navigation gateway
 
-Since 0.3.1, use the gear icon at the top left of the departure screen to open 网关设置. Enter your HTTPS base URL, use 测试连接 to check service status, then save. Changes apply immediately and persist across launches. Switching clears searches and pauses downloads while retaining downloaded maps; it is blocked during navigation. Without a Mac, follow the [IPA installation guide](IOS_SIDELOAD.en.md).
+On first launch the home screen shows a 接入导航服务 (Connect navigation service) card; afterwards open the gear at the top right of home → 设置 (Settings) → 导航网关 (Navigation gateway). Enter your HTTPS base URL, use 测试连接 to check service status, then save. Changes apply immediately and persist across launches. Switching clears searches and pauses downloads while retaining downloaded maps; it is blocked during navigation. Without a Mac, follow the [IPA installation guide](IOS_SIDELOAD.en.md).
 
 ## 1. What the phone and the round display each do
 
@@ -34,17 +37,17 @@ Background reconnection and some route issues are still being verified; see
 
 ## 2. Power on, connection and power off
 
-Power the device on; the round display plays the black-background white MOTO GPS boot screen. Open
-MOTO GPS on the iPhone and the App scans for the device automatically; on the first connection, pair
+Power the device on; the round display plays the black-background white Glimpse boot screen. Open
+Glimpse on the iPhone and the App scans for the device automatically; on the first connection, pair
 and grant Bluetooth permission following the iOS prompts.
 
 | Round-display state | Meaning | Next step |
 | --- | --- | --- |
-| Waiting for phone / CONNECT PHONE / WAITING FOR PHONE | No usable phone session has been established; the wording varies slightly with the firmware version | Open the App, check the Bluetooth permission, move closer to the device |
-| CONNECTING / Establishing the connection | Discovering services and completing the handshake | Wait; if it does not change for a long time, look at the error in the App and retry |
-| CONNECTED / Connection succeeded | A brief connection-success indication | Then it moves on to ready to ride or navigation |
-| READY TO RIDE / Choose a destination on the phone | Connected, with no route currently displayed | Choose a destination on the phone |
-| BUILDING ROUTE / Building the route | A route is being obtained | Wait for the phone to respond; if it fails, read the prompt on the phone |
+| Waiting for phone / 请打开手机应用 | Three stationary dots between the display and the phone indicate that the display is waiting | Open Glimpse on a nearby iPhone and allow Bluetooth |
+| Connecting / 正在建立连接 | The dots light up in sequence as the phone establishes the navigation connection | Keep the devices close. If this persists, cancel the connection in the app and connect again |
+| Connected / 连接成功 | A brief connection-success indication | Then it moves on to ready to ride or navigation |
+| Ready to ride / 请在手机选择目的地 | Connected, with no route currently displayed | Choose a destination on the phone |
+| Building route / 正在规划路线 | A route is being obtained | Wait for the phone to respond; if it fails, read the prompt on the phone |
 | Navigation screen | A valid navigation state has been received | Check the selected route and the next action |
 
 These states do not necessarily all stay on screen during every operation; the route preview can also
@@ -60,7 +63,7 @@ BOOT is the download / debug button, not a page-switching or everyday power-off 
 
 ## 3. Search and recent places
 
-On the "Set off" home page, type at least two characters in "Search places or addresses", for example
+On the home screen, enter at least two characters in “要去哪里？” (Where to?), for example
 a mall, a station or an address. The App waits briefly for the input to settle before searching, so
 you do not have to tap again after every character.
 
@@ -123,8 +126,8 @@ its capacity. See section 10 for downloads.
 
 Swipe left or right to switch pages. The default left-swipe order is navigation → speedometer →
 heading → music, and swiping right reverses it. Swiping at either end stays on the current page.
-In the phone App, open My Display → Display Pages to show, hide or reorder speedometer, heading
-and music. Navigation is fixed in the leftmost position. Settings sync to compatible firmware
+Use the brightness slider at the top of Display Pages to set the round display from 1% to 100%.
+In the phone App, open My Display (or Settings) → Display Pages to show, hide or reorder speedometer, heading, music and action camera. Navigation is fixed in the leftmost position. Settings sync to compatible firmware
 on connection; hidden and unsupported pages are skipped. The page dots appear after a touch or
 page change and fade after about five seconds. Swipe near the centre for the best touch response.
 
@@ -140,27 +143,23 @@ treated as a calibrated true-north compass.
 A long press on the screen no longer starts the on-device demo. The long-press demo behaviour in
 older version records has been removed.
 
-## 7. Apple Music control
+### Action cameras
 
-First play a song that the current account can play in the iPhone's system "Music" app and allow MOTO
-GPS to access the media library, then return to MOTO GPS and connect the round display. The music page
-can show the track state and use the following buttons:
+Tap **连接运动相机** (Connect action camera) on the iPhone home screen. For DJI Osmo, turn on the camera, select DJI and tap the camera in the Bluetooth discovery list. Confirm pairing on the camera when prompted. For Insta360, join the camera’s Wi-Fi hotspot on the iPhone and select Insta360. Open the same panel to see the current camera, switch or disconnect.
 
-| Action | Result |
-| --- | --- |
-| Previous track | Sends a previous-track command to the system "Music" player |
-| Play / pause | Toggles the current playback state |
-| Next track | Sends a next-track command to the system "Music" player |
+A red dot and **正在录制** appear on Home and Navigation when the camera confirms recording. DJI’s **预录中** indicates a pre-record buffer. Tap **开始录像** to save video. For Insta360 models that report command results only, camera details show the last acknowledged action.
 
-The round display is a remote control; it does not download songs, carry audio or replace headphones.
-Whether playback is possible depends on the phone's music source, account, authorisation and playback
-queue. Generic control of third-party players such as NetEase Cloud Music is not supported at
-present, and there is no favourite / like action. If a button does not respond, first check whether
-the phone's "Music" app can play at all, then check the media permission and the BLE state.
+## 7. Music and album artwork
+
+**On iPhone**, play a track in the system Music app, allow Glimpse to access the media library, and connect the round display. **On Android**, grant notification access in Glimpse’s music settings, start playback in a player that exposes an Android media session, and return to Glimpse.
+
+The music page shows the current title and artist. When the player supplies track or album artwork, the round display shows that image. Android can also read embedded artwork if the player grants access to the current media file. Switching to a track without a cover clears the previous image and leaves the track information on screen.
+
+Tap previous, play/pause or next on the round display to control the player. Audio continues through your phone or connected headphones. If a button does not respond, check playback on the phone, the media permission in Glimpse, and the connection to the round display.
 
 ## 8. Demo navigation and ending navigation
 
-On the phone's home page tap "Demo navigation". The demo uses the scenario from near Building D of
+From the home screen, open Settings and tap "Demo navigation". The demo uses the scenario from near Building D of
 the Jinan Big Data Industry Base to near the Inspur headquarters, requests a live route first when
 online and falls back to the built-in OSM track when that fails. Once you are in, the phone keeps
 showing "demo", and the movement, speed and distance on screen are simulated input.
@@ -186,7 +185,7 @@ long-term stability from one success.
 | --- | --- |
 | The round display stops updating after the phone's screen locks | Stop, open the App and see whether it recovers in the foreground; check the "Always" location, precise location and Bluetooth permissions |
 | The phone has no network | Downloaded base maps and cache remain usable; online search / planning / rerouting / live traffic are still affected |
-| The round display loses power or goes out of Bluetooth range | Power it on again, move closer to the phone and wait for reconnection; if it is stuck, use "Retry" in the App |
+| The round display loses power or goes out of Bluetooth range | Power it on again and move it close to the phone. Glimpse reconnects automatically. During “等待重连” (waiting to reconnect), you can also tap “重新连接” (Reconnect) |
 | Force-quitting the App | Location and the connection may stop and you need to open it again; do not rely on automatic recovery after a force quit |
 | Changing phones or hitting an old-pairing problem | Close the App / connection on the original phone first; handle the old pairing following the actual system prompts and do not erase the whole Flash at will |
 
@@ -198,7 +197,7 @@ working route planning alone does not prove that the map source is available.
 
 ### Download a city or district
 
-1. Open "Maps and offline downloads" from home, then "Download city map".
+1. Tap "Offline maps" on home (or Settings → Offline maps), then "Download city map".
 2. Search for a city or district, such as "上海" or "历下区", and choose a result.
 3. Review the blue download boundary, then tap "Download map". It is the administrative area's
    bounding rectangle, so its edges may include neighbouring areas.
@@ -206,9 +205,9 @@ working route planning alone does not prove that the map source is available.
 
 ### Download around a route
 
-After selecting a candidate, open "Maps and offline downloads" on the route page and tap "Download
+After selecting a candidate, tap "Save maps along the route" on the route page, then "Download
 around this route". It saves roughly one kilometre around the route, not the entire rectangle between
-two cities. During navigation, use "Manage offline maps"; the download then follows the active route,
+two cities. During navigation, use the map button at the top right; the download then follows the active route,
 including an accepted reroute.
 
 ### Resume downloads and free storage
@@ -227,7 +226,7 @@ including an accepted reroute.
 
 ## 11. Permissions, privacy and release status
 
-"Privacy and data" on home can be read offline. Location and search data pass through your configured
+Settings → "Privacy and data" can be read offline. Location and search data pass through your configured
 gateway to AMap, and online map requests reveal the viewed area. Reverse-proxy access logs may retain
 IP addresses, request times, search terms and location parameters. Operators must verify their logging
 and backup policies; no login requirement does not mean no data collection. Phone route previews use

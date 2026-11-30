@@ -28,7 +28,7 @@ struct OfflineMapPointE6: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-struct OfflineMapRoad: Codable, Equatable, Sendable {
+struct OfflineMapRoad: Codable, Hashable, Sendable {
     let osmWayID: Int64?
     let roadClass: String
     let points: [OfflineMapPointE6]
@@ -40,7 +40,7 @@ struct OfflineMapRoad: Codable, Equatable, Sendable {
     }
 }
 
-struct OfflineMapBuilding: Codable, Equatable, Sendable {
+struct OfflineMapBuilding: Codable, Hashable, Sendable {
     let osmWayID: Int64?
     let name: String?
     let buildingClass: String
@@ -127,8 +127,15 @@ protocol OfflineMapSceneQuerying: Sendable {
     func query(
         around origin: OfflineMapPointE6,
         radiusM: UInt16,
-        revision: UInt32
+        revision: UInt32,
+        priorities: [OfflineMapPointE6]
     ) -> OfflineMapSceneWindow
+}
+
+extension OfflineMapSceneQuerying {
+    func query(around origin: OfflineMapPointE6, radiusM: UInt16, revision: UInt32) -> OfflineMapSceneWindow {
+        query(around: origin, radiusM: radiusM, revision: revision, priorities: [])
+    }
 }
 
 /// A replaceable spatial-index implementation for the bundled EVT fixture.
@@ -184,9 +191,10 @@ struct InMemoryOfflineMapSceneIndex: OfflineMapSceneQuerying {
     func query(
         around origin: OfflineMapPointE6,
         radiusM: UInt16,
-        revision: UInt32
+        revision: UInt32,
+        priorities: [OfflineMapPointE6]
     ) -> OfflineMapSceneWindow {
-        let radius = Double(max(500, min(800, radiusM)))
+        let radius = Double(max(100, min(1500, radiusM)))
         let roadCandidates = roads
             .filter { $0.bounds.intersects(origin: origin, radiusM: radius) }
             .flatMap { indexed in
@@ -204,14 +212,13 @@ struct InMemoryOfflineMapSceneIndex: OfflineMapSceneQuerying {
                 return ($0.road.osmWayID ?? .max) < ($1.road.osmWayID ?? .max)
             }
 
-        var selectedRoads: [OfflineMapRoad] = []
-        var roadPointCount = 0
-        for candidate in roadCandidates {
-            guard selectedRoads.count < 24 else { break }
-            guard roadPointCount + candidate.road.points.count <= 192 else { continue }
-            selectedRoads.append(candidate.road)
-            roadPointCount += candidate.road.points.count
-        }
+        // Reserve a share of the frame for the rider, the next stretch of
+        // route and the point being browsed. Unused shares go to wider roads.
+        let anchors = [origin] + priorities
+        let selectedRoads = Self.select(
+            roadCandidates.map(\.road), anchors: anchors, shapeLimit: 24,
+            pointBudget: 192, points: \.points
+        )
 
         let buildingCandidates = buildings
             .filter { $0.bounds.intersects(origin: origin, radiusM: radius) }
@@ -232,14 +239,10 @@ struct InMemoryOfflineMapSceneIndex: OfflineMapSceneQuerying {
                 return ($0.building.osmWayID ?? .max) < ($1.building.osmWayID ?? .max)
             }
 
-        var selectedBuildings: [OfflineMapBuilding] = []
-        var buildingPointCount = 0
-        for candidate in buildingCandidates {
-            guard selectedBuildings.count < 16 else { break }
-            guard buildingPointCount + candidate.building.points.count <= 128 else { continue }
-            selectedBuildings.append(candidate.building)
-            buildingPointCount += candidate.building.points.count
-        }
+        let selectedBuildings = Self.select(
+            buildingCandidates.map(\.building), anchors: anchors, shapeLimit: 16,
+            pointBudget: 128, points: \.points
+        )
 
         return OfflineMapSceneWindow(
             revision: revision,
@@ -248,6 +251,41 @@ struct InMemoryOfflineMapSceneIndex: OfflineMapSceneQuerying {
             roads: selectedRoads,
             buildings: selectedBuildings
         )
+    }
+
+    private static func select<Shape>(
+        _ ranked: [Shape], anchors: [OfflineMapPointE6], shapeLimit: Int,
+        pointBudget: Int, points: KeyPath<Shape, [OfflineMapPointE6]>
+    ) -> [Shape] {
+        var selected = Set<Int>()
+        var used = 0
+        func add(_ index: Int, available: Int) -> Bool {
+            let count = ranked[index][keyPath: points].count
+            guard !selected.contains(index), selected.count < shapeLimit,
+                  count <= available, used + count <= pointBudget else { return false }
+            used += count
+            selected.insert(index)
+            return true
+        }
+        // At most 75% of the message goes to anchor reservations. Preserve
+        // the importance ordering within each 60 m band around each anchor.
+        let shares = anchors.count
+        for anchor in anchors {
+            let order = ranked.indices.compactMap { index -> (Int, Int)? in
+                let metres = minimumDistanceM(ranked[index][keyPath: points], from: anchor)
+                return metres <= 350 ? (index, Int(metres / 60)) : nil
+            }.sorted { $0.1 == $1.1 ? $0.0 < $1.0 : $0.1 < $1.1 }
+            let startCount = selected.count, startPoints = used
+            for (index, _) in order {
+                if selected.count - startCount >= shapeLimit * 3 / (4 * shares) { break }
+                _ = add(index, available: pointBudget * 3 / (4 * shares) - (used - startPoints))
+            }
+        }
+        for index in ranked.indices {
+            if selected.count == shapeLimit { break }
+            _ = add(index, available: pointBudget - used)
+        }
+        return ranked.indices.filter { selected.contains($0) }.map { ranked[$0] }
     }
 
     private static func clippedRuns(
@@ -282,7 +320,16 @@ struct InMemoryOfflineMapSceneIndex: OfflineMapSceneQuerying {
                 points: run
             ))
         }
-        return result
+        // Keep winding streets eligible for each anchor's point budget.
+        // Adjacent pieces share their endpoint and retain every real bend.
+        return result.flatMap { clipped -> [OfflineMapRoad] in
+            guard clipped.points.count > 24 else { return [clipped] }
+            return stride(from: 0, to: clipped.points.count - 1, by: 23).map { start in
+                let end = min(start + 24, clipped.points.count)
+                return OfflineMapRoad(osmWayID: clipped.osmWayID, roadClass: clipped.roadClass,
+                                      points: Array(clipped.points[start ..< end]))
+            }
+        }
     }
 
     private static func polygonIntersects(

@@ -3,7 +3,7 @@ import Foundation
 import MotoNavigationCore
 
 enum RoundDisplayPage: Int, CaseIterable, Codable, Identifiable {
-    case speed = 1, compass, music
+    case speed = 1, compass, music, camera
 
     var id: Int { rawValue }
     var title: String {
@@ -11,6 +11,7 @@ enum RoundDisplayPage: Int, CaseIterable, Codable, Identifiable {
         case .speed: return "码表"
         case .compass: return "指南针"
         case .music: return "音乐"
+        case .camera: return "运动相机"
         }
     }
 }
@@ -20,16 +21,23 @@ struct RoundDisplayPages: Codable, Equatable {
     var hidden: Set<RoundDisplayPage> = []
 
     var packed: Int16 {
-        order.filter { !hidden.contains($0) }.enumerated().reduce(Int16(0)) {
+        order.filter { $0 != .camera && !hidden.contains($0) }.enumerated().reduce(Int16(0)) {
             $0 | (Int16($1.element.rawValue) << ($1.offset * 2))
+        }
+    }
+
+    var extendedOrder: UInt16 {
+        order.filter { !hidden.contains($0) }.enumerated().reduce(UInt16(0)) {
+            $0 | (UInt16($1.element.rawValue) << ($1.offset * 3))
         }
     }
 
     static func load(from defaults: UserDefaults) -> Self {
         guard let data = defaults.data(forKey: key),
-              let saved = try? JSONDecoder().decode(Self.self, from: data),
-              saved.order.count == RoundDisplayPage.allCases.count,
-              Set(saved.order) == Set(RoundDisplayPage.allCases) else { return Self() }
+              var saved = try? JSONDecoder().decode(Self.self, from: data),
+              Set(saved.order).count == saved.order.count else { return Self() }
+        // Older installations stored only three optional pages. Preserve their order and visibility.
+        saved.order += RoundDisplayPage.allCases.filter { !saved.order.contains($0) }
         return saved
     }
 
@@ -45,6 +53,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var navigation = MotoNavCoreBridge().snapshot
     @Published private(set) var device = BLEDeviceSnapshot()
     @Published private(set) var displayPages = RoundDisplayPages.load(from: .standard)
+    @Published private(set) var displayBrightness: Int = {
+        let saved = UserDefaults.standard.integer(forKey: "Glimpse.DisplayBrightness")
+        return (1...100).contains(saved) ? saved : 80
+    }()
     @Published private(set) var navigationFailure: String?
     @Published private(set) var isNavigationActive = false
     @Published private(set) var isDemoActive = false
@@ -68,6 +80,7 @@ final class AppModel: ObservableObject {
     private var liveRouteProvider: AmapGatewayRouteProvider
     private var placeProvider: AmapGatewayPlaceProvider
     private let mediaController = AppleMusicRemoteController()
+    let actionCamera = ActionCameraController()
     let surroundingMap: SurroundingMapStore
     @Published private(set) var mapGatewayBaseURL: URL
     @Published private(set) var isUpdatingGateway = false
@@ -85,14 +98,21 @@ final class AppModel: ObservableObject {
         mapGatewayBaseURL = gatewayBaseURL
         surroundingMap = SurroundingMapStore(baseURL: gatewayBaseURL)
         recentPlaces = Self.loadRecentPlaces()
-        bluetooth.displayPageOrder = displayPages.packed
+        synchronizeDisplaySettings()
+        actionCamera.onUpdate = { [weak self] state in
+            self?.bluetooth.sendActionCameraState(state)
+        }
 
         surroundingMap.onScene = { [weak self] scene in
             self?.bluetooth.sendMapScene(scene)
         }
 
         bluetooth.onSnapshotChange = { [weak self] snapshot in
-            self?.device = snapshot
+            guard let self else { return }
+            if case .connected = self.device.connection, self.device.connection != snapshot.connection {
+                self.surroundingMap.setBrowseFocus(nil)
+            }
+            self.device = snapshot
         }
         bluetooth.onDeviceCommand = { [weak self] command in
             guard let self else { return .failed }
@@ -102,8 +122,19 @@ final class AppModel: ObservableObject {
                 return runtime.selectDisplayPage(rawValue: command.page)
                     ? .accepted
                     : .unsupported
+            case 20:
+                self.surroundingMap.setBrowseFocus(OfflineMapPointE6(latitudeE6: command.browseLatitudeE6,
+                                                                     longitudeE6: command.browseLongitudeE6))
+                return .accepted
+            case 21:
+                self.surroundingMap.setBrowseFocus(nil)
+                return .accepted
             case 16 ... 19:
                 return self.mediaController.handleDeviceCommand(kind: command.kind)
+            case MotoBLEProtocolCodec.cameraStartRecordingCommand, MotoBLEProtocolCodec.cameraStopRecordingCommand:
+                guard self.device.supportsActionCamera else { return .unsupported }
+                let recording = command.kind == MotoBLEProtocolCodec.cameraStartRecordingCommand
+                return self.actionCamera.setRecording(recording, token: command.cameraToken) ? .accepted : .invalidState
             default:
                 return .unsupported
             }
@@ -142,11 +173,18 @@ final class AppModel: ObservableObject {
 
         #if DEBUG
         // Offline UI checks must not request device permissions or contact services.
-        if ProcessInfo.processInfo.arguments.contains("--moto-ui-offline") { return }
+        if ProcessInfo.processInfo.arguments.contains("--moto-ui-offline") {
+            if ProcessInfo.processInfo.arguments.contains("--glimpse-public-preview") {
+                recentPlaces = []
+            }
+            loadDesignFixtureIfRequested()
+            return
+        }
         #endif
         searchLocation.prepare()
         mediaController.start()
         bluetooth.connect()
+        actionCamera.restore()
 
         #if DEBUG
         // Command-line-only hook for a repeatable phone-to-round-screen smoke
@@ -260,7 +298,7 @@ final class AppModel: ObservableObject {
     }
 
     var activeDestinationName: String {
-        isDemoActive ? "MOTO GPS 演示路线" : (selectedPlace?.name ?? "目的地")
+        isDemoActive ? "Glimpse 演示路线" : (selectedPlace?.name ?? "目的地")
     }
 
     var searchScopeText: String {
@@ -477,10 +515,35 @@ final class AppModel: ObservableObject {
         saveDisplayPages(pages)
     }
 
+    func reorderDisplayPages(fromOffsets source: IndexSet, toOffset destination: Int) {
+        var pages = displayPages
+        let moving = source.sorted().map { pages.order[$0] }
+        var remaining = pages.order.enumerated()
+            .filter { !source.contains($0.offset) }
+            .map(\.element)
+        let insertion = destination - source.filter { $0 < destination }.count
+        remaining.insert(contentsOf: moving, at: max(0, min(insertion, remaining.count)))
+        pages.order = remaining
+        saveDisplayPages(pages)
+    }
+
     private func saveDisplayPages(_ pages: RoundDisplayPages) {
         displayPages = pages
         pages.save(to: .standard)
-        bluetooth.displayPageOrder = pages.packed
+        synchronizeDisplaySettings()
+    }
+
+    func setDisplayBrightness(_ value: Int) {
+        let value = min(100, max(1, value))
+        guard value != displayBrightness else { return }
+        displayBrightness = value
+        UserDefaults.standard.set(value, forKey: "Glimpse.DisplayBrightness")
+        synchronizeDisplaySettings()
+    }
+
+    private func synchronizeDisplaySettings() {
+        bluetooth.displayPageOrder = displayPages.packed
+        bluetooth.updateDisplaySettings(brightness: UInt8(displayBrightness), order: displayPages.extendedOrder)
     }
 
     func toggleDeviceConnection() {
@@ -497,7 +560,11 @@ final class AppModel: ObservableObject {
             if snapshot.hasRouteView {
                 self?.surroundingMap.update(
                     latitudeDeg: snapshot.routeViewOriginLatitudeDeg,
-                    longitudeDeg: snapshot.routeViewOriginLongitudeDeg
+                    longitudeDeg: snapshot.routeViewOriginLongitudeDeg,
+                    routePoints: snapshot.routeViewPoints.map {
+                        OfflineMapPointE6(latitudeE6: Int32(($0.latitudeDeg * 1_000_000).rounded()),
+                                          longitudeE6: Int32(($0.longitudeDeg * 1_000_000).rounded()))
+                    }
                 )
             }
         }
@@ -691,6 +758,50 @@ final class AppModel: ObservableObject {
         return minutes >= 60 ? "\(minutes / 60)时\(minutes % 60)分" : "\(minutes)分钟"
     }
 }
+
+#if DEBUG
+extension AppModel {
+    /// Deterministic state for offline UI screenshots. Never persisted, never
+    /// contacts a service. `--moto-ui-fixture` fills recent places;
+    /// `--moto-ui-fixture-route` also opens the route preview on the checked-in
+    /// OpenStreetMap demo route.
+    fileprivate func loadDesignFixtureIfRequested() {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard arguments.contains("--moto-ui-fixture") || arguments.contains("--moto-ui-fixture-route") else { return }
+        let destination = PlaceSearchResult(
+            id: JinanDemoFixture.destinationPOIID,
+            name: "浪潮集团（总部）",
+            address: "浪潮路 1036 号",
+            city: "济南市",
+            district: "历城区",
+            displayArea: "济南市 · 历城区",
+            location: JinanDemoFixture.requestedDestinationWGS84,
+            distanceM: nil
+        )
+        func place(_ name: String, _ address: String, _ district: String, _ lon: Double, _ lat: Double) -> PlaceSearchResult {
+            PlaceSearchResult(
+                id: "", name: name, address: address, city: "济南市", district: district,
+                displayArea: "济南市 · \(district)",
+                location: WGS84Point(longitudeDeg: lon, latitudeDeg: lat), distanceM: nil
+            )
+        }
+        recentPlaces = [
+            destination,
+            place("济南奥体中心", "经十路 9777 号", "历下区", 117.1180, 36.6553),
+            place("泉城广场", "泺源大街", "历下区", 117.0207, 36.6614),
+            place("济南西站", "齐鲁大道", "槐荫区", 116.8916, 36.6703),
+        ]
+        guard arguments.contains("--moto-ui-fixture-route") else { return }
+        selectedPlace = destination
+        destinationQuery = destination.name
+        let route = DemoNavigationRouteProvider.designFixtureRoute()
+        routePreviewCandidates = [RoutePreviewCandidate(ordinal: 0, route: route)]
+        selectedRoutePreviewID = routePreviewCandidates.first?.id
+        routePreviewOrigin = JinanDemoFixture.requestedOriginWGS84
+        isPlanningRoutePreview = false
+    }
+}
+#endif
 
 private enum GatewaySettingsError: LocalizedError {
     case navigationActive

@@ -88,7 +88,7 @@ async function main() {
   const server = createGateway({ provider, mapProvider, allowedOrigin, providerMode });
 
   server.listen(port, "127.0.0.1", () => {
-    console.log(`MOTO GPS gateway listening on http://127.0.0.1:${port} (${providerMode})`);
+    console.log(`Glimpse gateway listening on http://127.0.0.1:${port} (${providerMode})`);
   });
 
   const close = () => { mapProvider?.close(); server.close(); };

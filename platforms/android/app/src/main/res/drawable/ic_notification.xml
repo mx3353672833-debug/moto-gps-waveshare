@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Navigation arrow from the MOTO GPS mark, as a monochrome status-bar icon. -->
+<!-- Navigation arrow from the Glimpse mark, as a monochrome status-bar icon. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"

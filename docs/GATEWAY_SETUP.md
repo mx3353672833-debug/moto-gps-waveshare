@@ -2,7 +2,7 @@
 
 # 微雪版真实导航与周边地图：网关配置
 
-使用预编译 IPA 时，在 App 的“网关设置”中填写本页部署的 HTTPS 根地址并保存即可，无需修改源码或重新编译。见[IPA 安装说明](IOS_SIDELOAD.md)。下文 `project.yml` 配置仍可作为源码构建的默认值，App 内保存的地址优先。
+使用预编译 IPA 时，在 App 的“设置”→“导航网关”中填写本页部署的 HTTPS 根地址并保存即可，无需修改源码或重新编译。见[IPA 安装说明](IOS_SIDELOAD.md)。下文 `project.yml` 配置仍可作为源码构建的默认值，App 内保存的地址优先。
 
 本页是[DIY 教程](WAVESHARE_DIY_GUIDE.md)的配套步骤。只看 App 演示可以稍后配置；
 搜索真实目的地、候选路线、偏航重算、路况、在线周边地图与离线地图下载需要本页的服务。
@@ -142,7 +142,7 @@ https://nav.example.com/moto-gps/api/healthz
 
 ```ini
 [Unit]
-Description=MOTO GPS route gateway
+Description=Glimpse route gateway
 After=network-online.target
 Wants=network-online.target
 
@@ -213,9 +213,9 @@ MOTOGPSGatewayBaseURL: https://nav.example.com/moto-gps/api/
 在 App 搜索附近终点，取得至少一条候选路线，再开始和结束一次导航。
 这样才能确认手机定位、公开网关、实际 Key、路线请求和 App 地址全部配合正常。
 
-首页“地图与离线下载”可搜索城市/区县，选好路线后也可下载沿途。下载需要 App 保持运行，
+首页“离线地图”可搜索城市/区县，选好路线后也可下载沿途。下载需要 App 保持运行，
 中断后可继续。断网时使用下载与缓存，内置济南基础地图仍保留；这些只提供道路与建筑背景，
 不替代离线搜索、路线重算、实时路况、限速或读秒。
 
-后续更换 Key 只需要更新服务端环境并重启服务；更换 App 使用的域名/路径只需在“网关设置”中保存新地址。
+后续更换 Key 只需要更新服务端环境并重启服务；更换 App 使用的域名/路径只需在“设置”→“导航网关”中保存新地址。
 接口字段与请求约束见[后端 README](../backend/README.md)，日常操作见[功能说明书](USER_MANUAL.md)。

@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>MOTO GPS</string>
+	<string>Glimpse</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -25,13 +25,26 @@
 	<key>MOTOGPSGatewayBaseURL</key>
 	<string>https://example.invalid/moto-gps/api/</string>
 	<key>NSAppleMusicUsageDescription</key>
-	<string>MOTO GPS 需要读取并控制 Apple Music 播放，以便在车把圆屏上切歌和暂停。</string>
+	<string>Glimpse 需要读取并控制 Apple Music 播放，以便在车把圆屏上切歌和暂停。</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>MOTO GPS 使用蓝牙连接车把上的 ESP32-S3 圆屏设备。</string>
+	<string>Glimpse 使用蓝牙连接车把圆屏和 DJI 运动相机。</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Glimpse 使用相机的 Wi-Fi 热点控制 Insta360 运动相机并读取录像状态。</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>192.168.42.1</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+		</dict>
+	</dict>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>导航开始后，MOTO GPS 需要在锁屏或切换应用时继续更新骑行位置。</string>
+	<string>导航开始后，Glimpse 需要在锁屏或切换应用时继续更新骑行位置。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>MOTO GPS 需要定位来规划路线并更新骑行位置。</string>
+	<string>Glimpse 需要定位来规划路线并更新骑行位置。</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -66,15 +66,15 @@ bool reentrant_sender(const moto::ble::Message& message,
   return true;
 }
 
-struct MusicSenderContext {
+struct CommandSenderContext {
   std::vector<moto::ble::DeviceCommand> commands;
   std::vector<std::uint8_t> flags;
 };
 
-bool record_music_sender(const moto::ble::Message& message,
-                         std::uint8_t flags,
-                         void* context) {
-  auto* sender = static_cast<MusicSenderContext*>(context);
+bool record_command(const moto::ble::Message& message,
+                    std::uint8_t flags,
+                    void* context) {
+  auto* sender = static_cast<CommandSenderContext*>(context);
   const auto* command = std::get_if<moto::ble::DeviceCommand>(&message);
   if (command == nullptr) return false;
   sender->commands.push_back(*command);
@@ -232,8 +232,8 @@ void test_music_capability_state_and_touch_commands() {
   moto::test::reset_phone_nav_bridge_probe();
   moto::nav::NavPresenter presenter;
   PhoneNavBridge bridge(presenter);
-  MusicSenderContext sender;
-  bridge.set_sender(record_music_sender, &sender);
+  CommandSenderContext sender;
+  bridge.set_sender(record_command, &sender);
   bridge.install_ui_callbacks();
   bridge.on_link_state(true);
 
@@ -294,6 +294,142 @@ void test_music_capability_state_and_touch_commands() {
     CHECK((sender.flags[index] & moto::ble::AckRequested) != 0U);
     CHECK((sender.flags[index] & moto::ble::Urgent) != 0U);
   }
+}
+
+void test_camera_state_is_negotiated_rendered_and_bound_to_session() {
+  using namespace moto::ble;
+  moto::test::reset_phone_nav_bridge_probe();
+  moto::nav::NavPresenter presenter;
+  PhoneNavBridge bridge(presenter);
+  CommandSenderContext sender;
+  bridge.set_sender(record_command, &sender);
+  bridge.install_ui_callbacks();
+  bridge.on_link_state(true);
+
+  ConnectionStatus phone;
+  phone.state = ConnectionState::Ready;
+  phone.session_id = 987U;
+  CHECK(bridge.on_message(make_message(phone, 1)) == AckStatus::Ok);
+
+  constexpr uint32_t dji_token = 481U;
+  ActionCameraState camera{CameraBrand::Dji, CameraRecordingState::Idle,
+                           76, kUnknownCameraElapsedSeconds, dji_token,
+                           "Osmo Action 5 Pro"};
+  CHECK(bridge.on_message(make_message(camera, 2)) != AckStatus::Ok);
+  pump(bridge);
+  CHECK(!moto::test::phone_nav_bridge_camera_page().visible);
+  CHECK(!moto::test::emit_camera_command(true, dji_token));
+
+  phone.capabilities = CapabilityActionCamera | CapabilityCommandAck;
+  phone.state = ConnectionState::Starting;
+  CHECK(bridge.on_message(make_message(phone, 3)) == AckStatus::Ok);
+  CHECK(bridge.on_message(make_message(camera, 4)) != AckStatus::Ok);
+  phone.state = ConnectionState::Ready;
+  CHECK(bridge.on_message(make_message(phone, 5)) == AckStatus::Ok);
+  CHECK(bridge.on_message(make_message(camera, 6)) == AckStatus::Ok);
+  CHECK(!moto::test::phone_nav_bridge_camera_page().visible);
+  pump(bridge);
+  auto screen = moto::test::phone_nav_bridge_camera_page();
+  CHECK(screen.visible);
+  CHECK(screen.name == "Osmo Action 5 Pro");
+  CHECK(screen.phase == MOTO_CAMERA_IDLE);
+  CHECK(screen.battery_percent == 76);
+  CHECK(screen.elapsed_seconds == UINT32_MAX);
+  CHECK(screen.token == dji_token);
+  CHECK(!moto::test::emit_camera_command(true, dji_token + 1));
+  CHECK(!moto::test::emit_camera_command(false, dji_token));
+  CHECK(moto::test::emit_camera_command(true, dji_token));
+
+  camera.state = CameraRecordingState::Starting;
+  CHECK(bridge.on_message(make_message(camera, 7)) == AckStatus::Ok);
+  CHECK(!moto::test::emit_camera_command(true, dji_token));
+  CHECK(!moto::test::emit_camera_command(false, dji_token));
+
+  camera.state = CameraRecordingState::Recording;
+  camera.elapsed_s = 23;
+  CHECK(bridge.on_message(make_message(camera, 8)) == AckStatus::Ok);
+  pump(bridge);
+  screen = moto::test::phone_nav_bridge_camera_page();
+  CHECK(screen.phase == MOTO_CAMERA_RECORDING);
+  CHECK(screen.elapsed_seconds == 23);
+  CHECK(!moto::test::emit_camera_command(true, dji_token));
+  CHECK(moto::test::emit_camera_command(false, dji_token));
+
+  constexpr uint32_t insta_token = 539U;
+  camera = {CameraBrand::Insta360, CameraRecordingState::RecordingFromCommand,
+            kUnknownCameraBatteryPercent, 7, insta_token, "Insta360 X5"};
+  CHECK(bridge.on_message(make_message(camera, 9)) == AckStatus::Ok);
+  CHECK(!moto::test::emit_camera_command(false, dji_token));
+  CHECK(moto::test::emit_camera_command(true, insta_token));
+  CHECK(moto::test::emit_camera_command(false, insta_token));
+  pump(bridge);
+  screen = moto::test::phone_nav_bridge_camera_page();
+  CHECK(screen.name == "Insta360 X5");
+  CHECK(screen.battery_percent == -1);
+  CHECK(screen.token == insta_token);
+
+  CHECK(sender.commands.size() == 4);
+  if (sender.commands.size() == 4) {
+    for (std::size_t i = 0; i < sender.commands.size(); ++i) {
+      const auto& command = sender.commands[i];
+      const auto kind = i % 2 == 0 ? DeviceCommandKind::CameraStartRecording
+                                   : DeviceCommandKind::CameraStopRecording;
+      CHECK(command.kind == kind);
+      CHECK(command.page == DisplayPage::Camera);
+      CHECK(command.command_id == i + 1);
+      CHECK(command.camera_token == (i < 2 ? dji_token : insta_token));
+      CHECK((sender.flags[i] & (AckRequested | Urgent)) == (AckRequested | Urgent));
+    }
+  }
+
+  ++phone.session_id;
+  CHECK(bridge.on_message(make_message(phone, 10)) == AckStatus::Ok);
+  CHECK(!moto::test::emit_camera_command(false, insta_token));
+  pump(bridge);
+  CHECK(!moto::test::phone_nav_bridge_camera_page().visible);
+
+  CHECK(bridge.on_message(make_message(camera, 11)) == AckStatus::Ok);
+  pump(bridge);
+  CHECK(moto::test::phone_nav_bridge_camera_page().visible);
+  CHECK(bridge.on_message(make_message(ActionCameraState{}, 12)) == AckStatus::Ok);
+  pump(bridge);
+  CHECK(!moto::test::phone_nav_bridge_camera_page().visible);
+
+  CHECK(bridge.on_message(make_message(camera, 13)) == AckStatus::Ok);
+  pump(bridge);
+  CHECK(moto::test::phone_nav_bridge_camera_page().visible);
+  bridge.on_link_state(false);
+  CHECK(!moto::test::emit_camera_command(false, insta_token));
+  pump(bridge);
+  CHECK(!moto::test::phone_nav_bridge_camera_page().visible);
+}
+
+void test_browse_requires_negotiated_phone_support() {
+  moto::nav::NavPresenter presenter;
+  PhoneNavBridge bridge(presenter);
+  CommandSenderContext sent;
+  bridge.set_sender(record_command, &sent);
+  bridge.install_ui_callbacks();
+  bridge.on_link_state(true);
+  moto::ble::ConnectionStatus phone;
+  phone.role = moto::ble::EndpointRole::Phone;
+  phone.state = moto::ble::ConnectionState::Ready;
+  phone.session_id = 7;
+  phone.capabilities = moto::ble::CapabilityMapScene;
+  CHECK(bridge.on_message(make_message(phone, 1)) == moto::ble::AckStatus::Ok);
+  CHECK(!moto::test::emit_map_focus(true));
+  phone.capabilities |= moto::ble::CapabilityMapBrowse;
+  CHECK(bridge.on_message(make_message(phone, 2)) == moto::ble::AckStatus::Ok);
+  CHECK(moto::test::emit_map_focus(true));
+  CHECK(moto::test::emit_map_focus(false));
+  CHECK(sent.commands.size() == 2);
+  if(sent.commands.size() == 2) {
+    CHECK(sent.commands[0].kind == moto::ble::DeviceCommandKind::MapBrowse);
+    CHECK(sent.commands[0].browse_focus.longitude_e6 == 117000000);
+    CHECK(sent.commands[1].kind == moto::ble::DeviceCommandKind::MapFollow);
+  }
+  bridge.on_link_state(false);
+  CHECK(!moto::test::emit_map_focus(true));
 }
 
 void test_demo_uses_the_production_presenter_path() {
@@ -532,6 +668,44 @@ void test_map_scene_atomically_replaces_roads_and_buildings_at_capacity() {
   CHECK(moto::test::phone_nav_bridge_last_building_footprint_count() == 0);
 }
 
+void test_settings_and_artwork_are_scoped_to_the_phone_and_track() {
+  using namespace moto::ble;
+  moto::nav::NavPresenter presenter;
+  PhoneNavBridge bridge(presenter);
+  bridge.on_link_state(true);
+  const DisplaySettings settings{65, 4 | (3 << 3) | (2 << 6) | (1 << 9)};
+  CHECK(bridge.on_message(make_message(settings, 1)) == AckStatus::Unsupported);
+  ConnectionStatus phone;
+  phone.session_id = 22;
+  phone.state = ConnectionState::Ready;
+  phone.capabilities = CapabilityDisplaySettings | CapabilityMediaArtwork |
+                       CapabilityMediaState | CapabilityMusicCommands;
+  CHECK(bridge.on_message(make_message(phone, 2)) == AckStatus::Ok);
+  CHECK(bridge.on_message(make_message(settings, 3)) == AckStatus::Ok);
+  MediaState track;
+  track.flags = MediaConnected;
+  track.track_token = 150;
+  CHECK(bridge.on_message(make_message(track, 4)) == AckStatus::Ok);
+  pump(bridge);
+  CHECK(moto::test::phone_nav_bridge_brightness() == 65);
+  CHECK(moto::test::phone_nav_bridge_display_page_order() == settings.page_order);
+  MediaArtwork slice{150, 0, Bytes(8 * kArtworkRowBytes, 0xa8)};
+  for (int row = 0; row < 40; row += 8) {
+    slice.first_row = row;
+    CHECK(bridge.on_message(make_message(slice, 5 + row)) == AckStatus::Ok);
+    pump(bridge);
+    if (row < 32) CHECK(moto::test::phone_nav_bridge_artwork().empty());
+  }
+  CHECK(moto::test::phone_nav_bridge_artwork() == Bytes(40 * kArtworkRowBytes, 0xa8));
+  track.track_token++;
+  CHECK(bridge.on_message(make_message(track, 80)) == AckStatus::Ok);
+  CHECK(bridge.on_message(make_message(slice, 81)) == AckStatus::InvalidState);
+  pump(bridge);
+  CHECK(moto::test::phone_nav_bridge_artwork().empty());
+  bridge.on_link_state(false);
+  CHECK(bridge.on_message(make_message(settings, 82)) == AckStatus::Unsupported);
+}
+
 void test_page_order_only_applies_to_current_ready_session() {
   using namespace moto::ble;
   moto::test::reset_phone_nav_bridge_probe();
@@ -601,11 +775,14 @@ int main() {
   test_ble_submission_never_waits_for_lvgl_and_retries_latest_state();
   test_phone_connection_lifecycle_reaches_the_ui();
   test_music_capability_state_and_touch_commands();
+  test_camera_state_is_negotiated_rendered_and_bound_to_session();
+  test_browse_requires_negotiated_phone_support();
   test_demo_uses_the_production_presenter_path();
   test_ios_demo_token_attaches_context_and_live_route_clears_it();
   test_map_scene_atomically_replaces_roads_and_buildings_at_capacity();
   test_imu_presentation_preserves_40hz_phase_and_stale_course_is_ignored();
   test_page_order_only_applies_to_current_ready_session();
+  test_settings_and_artwork_are_scoped_to_the_phone_and_track();
 
   if (failures != 0) {
     std::cerr << failures << " phone navigation bridge checks failed\n";

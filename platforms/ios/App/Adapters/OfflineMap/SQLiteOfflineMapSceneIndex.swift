@@ -47,24 +47,32 @@ final class SQLiteOfflineMapSceneIndex: OfflineMapSceneQuerying, @unchecked Send
     func query(
         around origin: OfflineMapPointE6,
         radiusM: UInt16,
-        revision: UInt32
+        revision: UInt32,
+        priorities: [OfflineMapPointE6]
     ) -> OfflineMapSceneWindow {
         lock.lock()
         defer { lock.unlock() }
 
-        let radius = UInt16(max(500, min(800, radiusM)))
+        let radius = UInt16(max(100, min(1500, radiusM)))
         let bounds = Self.queryBounds(origin: origin, radiusM: Double(radius))
         do {
-            let roads = try loadRoadCandidates(bounds: bounds, origin: origin)
-            let buildings = try loadBuildingCandidates(bounds: bounds, origin: origin)
+            // The broad R-tree query is capped. Query each local neighbourhood
+            // too, so a dense district cannot crowd the focus out of the input.
+            var roads = Set(try loadRoadCandidates(bounds: bounds, origin: origin))
+            var buildings = Set(try loadBuildingCandidates(bounds: bounds, origin: origin))
+            for anchor in [origin] + priorities {
+                let local = Self.queryBounds(origin: anchor, radiusM: 350)
+                roads.formUnion(try loadRoadCandidates(bounds: local, origin: anchor))
+                buildings.formUnion(try loadBuildingCandidates(bounds: local, origin: anchor))
+            }
             let document = OfflineMapSceneDocument(
                 schemaVersion: 1,
                 coordinateSystem: "GCJ-02",
                 sceneRevision: revision,
                 viewOrigin: origin,
                 radiusM: radius,
-                roads: roads,
-                buildings: buildings,
+                roads: Array(roads),
+                buildings: Array(buildings),
                 source: OfflineMapSource(
                     provider: "offline-sqlite",
                     licence: "see metadata",
@@ -76,7 +84,8 @@ final class SQLiteOfflineMapSceneIndex: OfflineMapSceneQuerying, @unchecked Send
             return InMemoryOfflineMapSceneIndex(document: document).query(
                 around: origin,
                 radiusM: radius,
-                revision: revision
+                revision: revision,
+                priorities: priorities
             )
         } catch {
             // A damaged or concurrently replaced pack must never poison the

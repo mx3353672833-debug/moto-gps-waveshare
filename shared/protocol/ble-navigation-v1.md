@@ -163,6 +163,7 @@ START 当且仅当 `fragment_offset == 0`。END 当且仅当
 | `0x12` | TrafficDeviation | 手机→设备 | 交通或偏航变化时 |
 | `0x13` | MediaState | 手机→设备 | 曲目/播放变化，进度最高 1 Hz |
 | `0x14` | MapScene | 手机→设备 | 前进约 100 m、跨离线分块或路线改变时 |
+| `0x15` | ActionCameraState | 手机→设备 | 相机状态变化时，连接期间定期刷新 |
 | `0x20` | DeviceCommand | 设备→手机 | 用户动作，ACK_REQUESTED+URGENT |
 
 ## 6. Payload 编码
@@ -183,7 +184,7 @@ u16 heartbeat_interval_ms  >=250
 
 能力位：bit0 navigation、bit1 route geometry、bit2 traffic、bit3 media state、
 bit4 touch commands、bit5 music commands、bit6 command ACK、bit7 map scene、
-bit8 display page layout。
+bit8 display page layout、bit9 map browse、bit10 action camera。
 
 ### 6.2 Heartbeat (`0x02`, 固定 11 字节)
 
@@ -387,7 +388,7 @@ repeat building_count:
 校验并原子提交后，经 `NavPresenter` 交给道路与建筑 LVGL 图层。代码接入不等于
 所有地区的地图覆盖、弱网或道路实测已经验收。
 
-### 6.9 DeviceCommand (`0x20`, 固定 13 字节)
+### 6.9 DeviceCommand (`0x20`, 13、17 或 21 字节)
 
 ```text
 u8  revision
@@ -400,12 +401,32 @@ u32 event_time_ms           设备单调时钟低 32 位
 ```
 
 kind：0 PageSelected、1 Tap、2 LongPress、3 SwipeLeft、4 SwipeRight、5 SwipeUp、
-6 SwipeDown、16 MusicPrevious、17 MusicTogglePlayback、18 MusicNext、19 MusicLike。
+6 SwipeDown、16 MusicPrevious、17 MusicTogglePlayback、18 MusicNext、19 MusicLike、20 MapBrowse、21 MapFollow、22 CameraStartRecording、23 CameraStopRecording。
+协商 bit9 后，MapBrowse 在上述 13 字节后追加两个小端有符号 i32，依次为焦点的 GCJ-02 纬度 E6 和经度 E6。MapFollow 使用原 13 字节格式，清除浏览焦点。
 音乐命令沿用 `shared/nav_ui` 的四个动作。触摸坐标是屏幕像素；滑动方向已经归一化，
 手机不应再次用坐标推断方向。
 
 手机以 `(session_id, command_id)` 去重；成功、失败或重复都回复 Ack。UI 动作必须在
 成功提交后才 ACK Ok。
+
+双方协商 bit10 后，录像命令使用 `page=4`，并在固定 13 字节后追加小端 `u32 camera_token`。手机接受命令后回复 ACK，圆屏通过 `ActionCameraState` 更新录像状态。
+
+### 6.10 ActionCameraState (`0x15`)
+
+```text
+u8  revision
+u8  brand                0 隐藏相机页，1 DJI，2 Insta360
+u8  state                0 断开，1 连接中，2 不可用，3 待录制，4 录制中，
+                         5 正在开始，6 正在停止，7 开始失败，8 停止失败，
+                         9 状态未知，10 已确认停止，11 已确认开始
+u8  battery_percent      0..100，未知为 0xFF
+u32 elapsed_seconds      未知为 0xFFFFFFFF
+u32 camera_token          录像按钮可用时必须非零
+u8  name_bytes           0..31
+u8[] name                UTF-8，无 NUL
+```
+
+状态 10 和 11 表示上一次受相机确认的录像操作。相机切换后，手机用新的 `camera_token`，拒绝旧会话的录像命令。相机页排序由圆屏管理。
 
 ## 7. Display Snapshot 到共享 NavSnapshot
 
@@ -487,3 +508,12 @@ cmake --build build/native --target ble_protocol_tests
 
 测试覆盖全部消息 round-trip、固定 UUID/属性、CRC 检错、20-byte 分片、重组、重复
 与冲突分片、缺口、超时、较新 START 取代、序号回绕、输入边界和黄金字节。
+
+
+### DisplaySettings（0x16）与 MediaArtwork（0x17）
+
+双端均声明 bit 11 时，手机在 Ready、重连及偏好变化后发送 DisplaySettings。载荷依次为修订号 1、u8 亮度（1–100%）和小端 u16 页面顺序。导航固定在首位，之后按从低到高的四组三位编码：1 速度、2 指南针、3 音乐、4 相机，0 结束。相机页面的可见性和相机连接状态独立。新协议优先于心跳的旧式三页面配置。
+
+双端均声明 bit 12 和媒体能力时，手机在 MediaState 后按行发送对应曲目的封面。每个 MediaArtwork 的载荷依次为修订号 1、小端 u32 非零 track_token、u8 起始行和 1–8 行小端 RGB565 像素，每行 40 个像素、80 字节。从第 0 行开始，接收齐全部 40 行后替换显示。起始行 0 且像素为空表示清除。手机换曲和重连时重新发送，圆屏在换曲和断开时清除旧图。两条消息均使用正常的有序 BLE 传输，无需应用层逐片确认。
+
+双端声明 bit 13 时，ActionCameraState.state 的值 12 表示预录缓冲。圆屏显示 PRE-REC、允许手动开始录制，并保持导航录制指示灯熄灭。连接旧端时手机发送 Idle。

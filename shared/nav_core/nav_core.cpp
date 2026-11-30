@@ -560,7 +560,7 @@ void NavCore::update_route_view(const Gcj02Point& position,
   // samples skipped close turns and drew diagonals across adjacent streets.
   // Retain provider corners with a bounded geometric error instead.
   constexpr double kBehindRiderM = 55.0;
-  constexpr double kMapRadiusM = 500.0;
+  constexpr double kMapRadiusM = 1'200.0;
   constexpr double kMaximumAheadM = 1'600.0;
   const double geometry_total_m = cumulative_distance_m_.back();
   const double route_total_m = route_.total_distance_m > 0.0

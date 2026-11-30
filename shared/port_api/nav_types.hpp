@@ -42,6 +42,7 @@ enum class DisplayPage : std::uint8_t {
   Speed,
   Compass,
   Music,
+  Camera,
 };
 
 enum class ManeuverType : std::uint8_t {

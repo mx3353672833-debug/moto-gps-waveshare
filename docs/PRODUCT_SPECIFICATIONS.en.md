@@ -2,9 +2,9 @@
 
 > English edition of the Chinese document. The Chinese file is authoritative if the two differ.
 
-# MOTO GPS product description and technical parameters
+# Glimpse product description and technical parameters
 
-MOTO GPS shows the route, the action at the next junction and the distance on the round display, and also provides a speedometer, heading and music control.
+Glimpse shows the route, the action at the next junction and the distance on the round display, and also provides a speedometer, heading and music control.
 The current software development uses the Waveshare production board and an iPhone; the in-house A1 is another hardware candidate whose engineering files have already been saved.
 The values below come from the repository's board-level notes, the A1 status sheet and the V3 mechanical specification. Items marked as design values have not yet been turned into volume-production measured values.
 

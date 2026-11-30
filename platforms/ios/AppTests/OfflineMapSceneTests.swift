@@ -193,6 +193,36 @@ final class OfflineMapSceneTests: XCTestCase {
         XCTAssertTrue(window.buildings.contains { $0.osmWayID == 999 })
     }
 
+    func testBrowseSceneReservesRoadsNearRiderForwardRouteAndFinger() throws {
+        let center = OfflineMapPointE6(latitudeE6: 36_632_524, longitudeE6: 116_949_089)
+        let ahead = point(center, northM: 480, eastM: 0)
+        let finger = point(center, northM: 0, eastM: 1180)
+        let groups = [center, ahead, finger]
+        var roads: [OfflineMapRoad] = []
+        for (group, anchor) in groups.enumerated() {
+            for n in 0 ..< 30 {
+                roads.append(OfflineMapRoad(osmWayID: Int64(group * 100 + n),
+                    roadClass: group == 0 ? "primary" : "residential", points: [
+                        point(anchor, northM: Double(n), eastM: -18),
+                        point(anchor, northM: Double(n), eastM: 18)
+                    ]))
+            }
+        }
+        let index = InMemoryOfflineMapSceneIndex(document:
+            makeDocument(origin: center, roads: roads, buildings: []))
+        let scene = index.query(around: center, radiusM: 1500, revision: 7, priorities: [ahead, finger])
+        let ids = scene.roads.compactMap(\.osmWayID)
+        XCTAssertEqual(scene.origin, center)
+        XCTAssertEqual(scene.radiusM, 1500)
+        XCTAssertEqual(ids.count, 24)
+        for group in 0 ..< 3 {
+            XCTAssertGreaterThanOrEqual(ids.filter { $0 / 100 == group }.count, 6)
+        }
+        _ = try MotoBLEProtocolCodec(maximumFrameSize: 182).encodeMapScene(scene.makeBLEInput())
+        let following = index.query(around: center, radiusM: 1000, revision: 8, priorities: [ahead])
+        XCTAssertFalse(following.roads.contains { ($0.osmWayID ?? 0) >= 200 })
+    }
+
     func testSQLiteRTreeRepositoryReadsTheSameRealOSMFixtureShape() throws {
         let document = try loadDocument()
         let databaseURL = FileManager.default.temporaryDirectory

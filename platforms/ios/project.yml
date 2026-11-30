@@ -43,7 +43,7 @@ targets:
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: MOTO GPS
+        CFBundleDisplayName: Glimpse
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
@@ -51,10 +51,15 @@ targets:
           UIColorName: LaunchBackground
           UIImageName: LaunchLogo
           UIImageRespectsSafeAreaInsets: true
-        NSLocationWhenInUseUsageDescription: MOTO GPS 需要定位来规划路线并更新骑行位置。
-        NSLocationAlwaysAndWhenInUseUsageDescription: 导航开始后，MOTO GPS 需要在锁屏或切换应用时继续更新骑行位置。
-        NSBluetoothAlwaysUsageDescription: MOTO GPS 使用蓝牙连接车把上的 ESP32-S3 圆屏设备。
-        NSAppleMusicUsageDescription: MOTO GPS 需要读取并控制 Apple Music 播放，以便在车把圆屏上切歌和暂停。
+        NSLocationWhenInUseUsageDescription: Glimpse 需要定位来规划路线并更新骑行位置。
+        NSLocationAlwaysAndWhenInUseUsageDescription: 导航开始后，Glimpse 需要在锁屏或切换应用时继续更新骑行位置。
+        NSBluetoothAlwaysUsageDescription: Glimpse 使用蓝牙连接车把圆屏和 DJI 运动相机。
+        NSLocalNetworkUsageDescription: Glimpse 使用相机的 Wi-Fi 热点控制 Insta360 运动相机并读取录像状态。
+        NSAppTransportSecurity:
+          NSExceptionDomains:
+            "192.168.42.1":
+              NSExceptionAllowsInsecureHTTPLoads: true
+        NSAppleMusicUsageDescription: Glimpse 需要读取并控制 Apple Music 播放，以便在车把圆屏上切歌和暂停。
         UIBackgroundModes:
           - location
           - bluetooth-central
@@ -68,9 +73,10 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.example.motogps
-        PRODUCT_NAME: MOTO GPS
-        MARKETING_VERSION: 0.3.1
-        CURRENT_PROJECT_VERSION: 6
+        PRODUCT_NAME: Glimpse
+        PRODUCT_MODULE_NAME: MOTO_GPS
+        MARKETING_VERSION: 0.4.1
+        CURRENT_PROJECT_VERSION: 11
         SWIFT_VERSION: 5.0
         SWIFT_STRICT_CONCURRENCY: targeted
         SWIFT_OBJC_BRIDGING_HEADER: App/MotoGPS-Bridging-Header.h
@@ -116,7 +122,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: org.example.motogps.unittests
         SWIFT_VERSION: 5.0
         GENERATE_INFOPLIST_FILE: YES
-        TEST_HOST: $(BUILT_PRODUCTS_DIR)/MOTO GPS.app/MOTO GPS
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Glimpse.app/Glimpse
         BUNDLE_LOADER: $(TEST_HOST)
 
 schemes:

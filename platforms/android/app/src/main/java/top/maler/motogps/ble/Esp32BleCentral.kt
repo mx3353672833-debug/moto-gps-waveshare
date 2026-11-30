@@ -43,6 +43,7 @@ data class BleDeviceSnapshot(
     val negotiatedProtocol: String = "--",
     val lastCommandId: Int? = null,
     val supportsDisplayPageOrder: Boolean = false,
+    val supportsSettings: Boolean = false,
 ) {
     sealed interface Connection {
         data object Idle : Connection
@@ -67,7 +68,7 @@ fun Context.hasBluetoothPermissions(): Boolean {
 }
 
 /**
- * Android GATT transport for the MOTO GPS round screen: scan by the v1 service
+ * Android GATT transport for the Glimpse round screen: scan by the v1 service
  * UUID, connect, negotiate MTU, bond (LE Secure Connections, Just Works),
  * discover, subscribe to TX, then hand the link to [BleProtocolEngine]. All
  * Bluetooth callbacks are posted to the main thread and checked against the
@@ -122,7 +123,7 @@ class Esp32BleCentral(
             reconnectAttempt = 0
             stageTimeoutJob?.cancel()
             snapshot = snapshot.copy(connection = BleDeviceSnapshot.Connection.Connected(deviceName()),
-                negotiatedProtocol = "V1", supportsDisplayPageOrder = engine.supportsDisplayPageOrder)
+                negotiatedProtocol = "V1", supportsDisplayPageOrder = engine.supportsDisplayPageOrder, supportsSettings = engine.supportsSettings)
         }
         engine.onTransportError = { message -> recoverFromTransportError(message) }
         engine.onDeviceCommand = { command -> onDeviceCommand?.invoke(command) ?: BleCommandDisposition.UNSUPPORTED }
@@ -173,6 +174,9 @@ class Esp32BleCentral(
     }
 
     fun sendNavigationSnapshot(state: NavCoreSnapshot) = engine.sendNavigationSnapshot(state)
+    fun setDisplaySettings(brightness: Int, order: Int) = engine.setSettings(brightness,order)
+    fun sendCamera(value: top.maler.motogps.camera.CameraStatus) = engine.setCamera(value)
+    fun sendArtwork(token: Long, pixels: ByteArray) = engine.setArtwork(token,pixels)
     fun sendMediaState(state: BleMediaStateInput) = engine.sendMediaState(state)
     fun setDisplayPageOrder(packed: Int) { engine.displayPageOrder = packed }
     fun sendMapScene(scene: BleMapSceneInput) = engine.sendMapScene(scene)
@@ -402,7 +406,7 @@ class Esp32BleCentral(
         phase = Phase.BONDING
         snapshot = snapshot.copy(connection = BleDeviceSnapshot.Connection.Connecting(deviceName(), "请在手机弹出的配对请求中点“配对”"))
         startStageTimeout(BOND_TIMEOUT_MS) {
-            recoverFromTransportError("配对没有完成。请在系统蓝牙设置中删除 MOTO GPS 后重试")
+            recoverFromTransportError("配对没有完成。请在系统蓝牙设置中删除 Glimpse 后重试")
         }
     }
 
@@ -415,7 +419,7 @@ class Esp32BleCentral(
                 if (tx == null) discoverServices() else subscribe()
             }
             BluetoothDevice.BOND_NONE -> if (previous == BluetoothDevice.BOND_BONDING) {
-                recoverFromTransportError("配对失败。请在系统蓝牙设置中删除 MOTO GPS，再重新连接")
+                recoverFromTransportError("配对失败。请在系统蓝牙设置中删除 Glimpse，再重新连接")
             }
         }
     }
@@ -430,7 +434,7 @@ class Esp32BleCentral(
     private fun configureCharacteristics(source: BluetoothGatt) {
         val service = source.getService(serviceUuid)
         if (service == null) {
-            recoverFromTransportError("设备缺少 MOTO GPS 导航服务")
+            recoverFromTransportError("设备缺少 Glimpse 导航服务")
             return
         }
         val rxCharacteristic = service.getCharacteristic(phoneToDeviceUuid)
@@ -571,7 +575,7 @@ class Esp32BleCentral(
     }
 
     private fun deviceName(): String = try {
-        device?.name?.takeIf { it.isNotBlank() } ?: DEFAULT_NAME
+        device?.name?.takeUnless { it.isBlank() || it.equals("MOTO GPS", ignoreCase = true) } ?: DEFAULT_NAME
     } catch (_: SecurityException) {
         DEFAULT_NAME
     }
@@ -634,7 +638,7 @@ class Esp32BleCentral(
     companion object {
         private const val TAG = "MotoBLE"
         private const val KNOWN_ADDRESS_KEY = "MotoGPS.KnownPeripheralAddress"
-        private const val DEFAULT_NAME = "MOTO GPS"
+        private const val DEFAULT_NAME = "Glimpse"
         private const val REQUESTED_MTU = 517
         private const val DEFAULT_FRAME_SIZE = 20
         private const val CONNECT_TIMEOUT_MS = 12_000L

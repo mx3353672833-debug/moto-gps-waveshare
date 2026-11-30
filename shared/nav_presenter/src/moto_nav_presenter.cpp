@@ -47,6 +47,7 @@ moto_ui_page_t map_page(DisplayPage page) {
     case DisplayPage::Speed: return MOTO_UI_PAGE_SPEED;
     case DisplayPage::Compass: return MOTO_UI_PAGE_COMPASS;
     case DisplayPage::Music: return MOTO_UI_PAGE_MUSIC;
+    case DisplayPage::Camera: return MOTO_UI_PAGE_CAMERA;
   }
   return MOTO_UI_PAGE_NAVIGATION;
 }
@@ -352,6 +353,19 @@ void NavPresenter::update(const NavSnapshot& snapshot) {
   // guaranteeing exact layer alignment, this avoids repeating trigonometry
   // hundreds of times on every high-rate IMU frame.
   const MapTransform transform = map_transform(snapshot);
+  if (snapshot.has_route_view && std::isfinite(transform.origin_latitude_deg) &&
+      std::abs(transform.origin_latitude_deg) < 85.0 &&
+      std::isfinite(transform.origin_longitude_deg) && std::abs(transform.origin_longitude_deg) <= 180.0) {
+    ui_state_.map_projection = {
+        static_cast<std::int32_t>(std::lround(transform.origin_latitude_deg * 1e6)),
+        static_cast<std::int32_t>(std::lround(transform.origin_longitude_deg * 1e6)),
+        static_cast<float>(kMapPixelsPerMeter),
+        static_cast<float>(transform.longitude_pixels_per_degree /
+                           (kPi / 180.0 * kEarthRadiusM * kMapPixelsPerMeter)),
+        transform.sin_heading, transform.cos_heading};
+  }
+  ui_state_.moving_fix = snapshot.has_usable_fix && !snapshot.gnss_stale &&
+                         ui_state_.speed_kph >= 6;
   project_route_view(snapshot, transform, ui_state_);
   project_road_context(snapshot, transform, ui_state_);
   project_building_context(snapshot, transform, ui_state_);

@@ -8,9 +8,9 @@ For iPhone users without a Mac or who prefer not to build from source. Requires 
 The project provides an **unsigned IPA** for an installer to re-sign using your own Apple account.
 It is not an App Store or TestFlight package and cannot be installed simply by opening the file.
 
-[Download the sideload preview](https://github.com/mx3353672833-debug/moto-gps-waveshare/releases/tag/v0.3.1-sideload)
+[Download the sideload preview](https://github.com/mx3353672833-debug/moto-gps-waveshare/releases/tag/v0.4.1)
 
-Download `MOTO-GPS-0.3.1-6-unsigned.ipa`; use `SHA256SUMS.txt` to verify file integrity.
+Download `Glimpse-0.4.1-11-unsigned.ipa`; use `SHA256SUMS.txt` to verify file integrity.
 Source and build steps are in this repository. Do not send your Apple password, signing certificate
 or pairing file to the author or other people.
 
@@ -19,8 +19,8 @@ or pairing file to the author or other people.
 1. Install SideStore following its [official guide](https://docs.sidestore.io/docs/installation/install).
    Initial setup needs a computer. Windows users can follow its supported setup without a Mac to compile this project.
 2. Download the IPA to Files on the iPhone, import it from SideStore's My Apps page and sign it with your own account.
-3. Follow iOS prompts to trust the developer, enable Developer Mode, and grant MOTO GPS Bluetooth and location permissions.
-4. Open MOTO GPS → 网关设置 (Gateway settings), enter your own HTTPS gateway address and save.
+3. Follow iOS prompts to trust the developer, enable Developer Mode, and grant Glimpse Bluetooth and location permissions.
+4. On the Glimpse home screen tap 接入导航服务 (Connect navigation service), or the gear → 设置 → 导航网关 (Navigation gateway); enter your own HTTPS gateway address and save.
 5. Verify real searches, round-display pairing, location updates while locked, and reconnection on your actual device.
 
 Free Apple accounts have app-count limits and a roughly seven-day signing period that requires refresh.
@@ -29,8 +29,8 @@ A viable sideloading method does not establish Bluetooth/background navigation c
 
 ## Configure your gateway
 
-A clean installation shows 设置导航网关 (Set up navigation gateway). You can also open 网关设置
-from the gear icon at the top left of the departure screen.
+A clean installation shows a 接入导航服务 (Connect navigation service) card on home. You can also
+open the gear at the top right of home → 设置 (Settings) → 导航网关 (Navigation gateway).
 
 - Self-hosted server example: `https://nav.example.com/moto-gps/api/`
 - Workers example: `https://moto-gps-gateway.YOUR-SUBDOMAIN.workers.dev/`
@@ -75,7 +75,7 @@ unencrypted executable, location/Bluetooth permissions, notices and placeholder 
 SHA-256 checksums. Re-signing is required before it can run on a regular iPhone.
 
 The **iOS sideload build** GitHub Actions workflow runs app unit tests, offline gateway UI tests and the same
-packaging script. On a successful run, download `MOTO-GPS-unsigned-IPA` from Artifacts (GitHub login required)
+packaging script. On a successful run, download `Glimpse-unsigned-IPA` from Artifacts (GitHub login required)
 and extract the IPA and checksum file. Public Releases provide direct downloads.
 
 Build and simulator checks establish compilation, settings behavior and request switching. They do not replace

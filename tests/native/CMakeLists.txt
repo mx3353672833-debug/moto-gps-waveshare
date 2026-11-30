@@ -137,3 +137,7 @@ add_test(NAME ble_protocol_tests COMMAND ble_protocol_tests)
 add_test(NAME connection_epoch_gate_tests COMMAND connection_epoch_gate_tests)
 add_test(NAME motion_heading_fusion_tests COMMAND motion_heading_fusion_tests)
 add_test(NAME phone_nav_bridge_tests COMMAND phone_nav_bridge_tests)
+
+add_executable(charge_standby_tests charge_standby_tests.cpp)
+target_compile_features(charge_standby_tests PRIVATE cxx_std_17)
+add_test(NAME charge_standby_tests COMMAND charge_standby_tests)

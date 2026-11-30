@@ -8,11 +8,11 @@
 
 > English edition of the Chinese document. The Chinese file is authoritative if the two differ.
 
-# MOTO GPS · Waveshare Edition
+# Glimpse
 
-[Glimpse website](https://maler.top/) · [2026-09-16 update](docs/UPDATES_2026-09-16.en.md) · [Web debugging entry](https://maler.top/moto-gps/ride.html)
+[Glimpse website](https://maler.top/) · [0.4.1 release notes](docs/UPDATES_2026-11-30.en.md) · [Web debugging entry](https://maler.top/moto-gps/ride.html)
 
-![MOTO GPS round-display motorcycle navigation terminal](assets/brand/moto-gps-cover.png)
+![Glimpse round-display motorcycle navigation terminal](assets/brand/moto-gps-cover.png)
 
 **Want to build the Waveshare edition yourself? Start with the [buying, firmware flashing and iPhone installation guide](docs/WAVESHARE_DIY_GUIDE.en.md).**
 
@@ -27,9 +27,7 @@ documentation through Pull Requests with build instructions and tested-device de
 contributor attribution, and the existing project licence still applies. See the
 [Android collaboration invitation](docs/ANDROID_AI_GUIDE.en.md#lets-build-the-android-version-together) for ways to join in.~~
 
-The source is provided for you to compile and install yourself; there is no prebuilt firmware or
-App Store / TestFlight download published from this repository yet.
-**iOS 0.3.0 (5) includes release preparation changes and is not yet distributed through TestFlight.**
+**Current phone release: Glimpse 0.4.1 (iOS build 11, Android build 10).** The [release](https://github.com/mx3353672833-debug/moto-gps-waveshare/releases/tag/v0.4.1) includes an unsigned iPhone IPA for user-side signing. Build the Android app and the Waveshare firmware from source.
 The guide covers device selection, factory backup, Xcode personal signing, pairing, the demo and
 frequently asked questions.
 
@@ -95,7 +93,9 @@ prototyping has resumed or production acceptance has been completed.
 | Navigation logic | Shared C++ core: route progress, off-route detection, online rerouting and periodic route / traffic refresh |
 | Grey roads / buildings | Surrounding OSM / Protomaps maps load online by default; city, district and route-corridor downloads, with the bundled Jinan map retained as a fallback |
 | Speedometer / heading | Phone positioning provides speed and direction of travel; the on-board QMI8658 assists with relative turning |
-| Music | Apple Music previous track, play/pause, next track |
+| Music | Track title, artist, playback controls and current album art when supplied by Apple Music or the Android player |
+| Action camera | Choose a camera from Home, control recording and see its confirmed status on the navigation page |
+| Display settings | Adjust brightness on your phone and choose which secondary pages appear and in what order |
 | Animation / touch | Black-and-white logo fade in and out, connection-state transitions, swipe page changes, auto-hiding page dots, long-press PWR to power off |
 | Demo | Near Building D of the Jinan Big Data Industry Base → near Inspur headquarters; online requests and the OSM offline fallback are explicitly distinguished |
 
@@ -188,7 +188,7 @@ configured, navigation loads surrounding maps online by default and saves visite
 is reused when the network is unavailable. Maps are no longer limited to the bundled Jinan data,
 but download availability and local road/building coverage depend on the source and the network.
 
-Open "地图与离线下载" (Maps and Offline Downloads) on the iPhone home screen:
+Tap "离线地图" (Offline maps) on the iPhone home screen (also available under Settings):
 
 - "下载城市地图" (Download City Map) searches cities or districts and previews the area before downloading; start with a district for large areas.
 - After selecting a route, "下载这条路线周边" (Download This Route's Surroundings) saves a corridor of approximately one kilometre around it.
@@ -219,7 +219,7 @@ Route planning and traffic come from online AMap services, the display's grey co
 from OSM / Protomaps, and Apple Maps supplies the phone's whole-route preview background. These
 are separate data layers; downloading a background map does not provide offline navigation.
 Long-term deployments need stable data sources with appropriate usage permission, retaining OSM
-attribution and licence links. See the [recent update](docs/UPDATES_2026-09-16.en.md) for the new
+attribution and licence links. See the [September map update](docs/UPDATES_2026-09-16.en.md) for the new
 flow and the [offline map notes](shared/offline_map/README.en.md) for the original database format
 and rebuild tools.
 
@@ -256,7 +256,7 @@ already play music from the phone.
 
 ### Boot, connection and touch interaction
 
-On power-up a black-and-white `MOTO GPS` logo appears first, fading in, holding and fading out into
+On power-up a black-and-white `Glimpse` logo appears first, fading in, holding and fading out into
 the connection screen.
 The panel lights up once a pure black first frame is ready, which reduces the startup flash.
 
@@ -264,8 +264,7 @@ The panel lights up once a pure black first frame is ready, which reduces the st
 boot logo → ready to connect / connecting → green connected → ready to ride → navigation screen
 ```
 
-While waiting to connect the screen shows a connection graphic and animation; once the protocol
-handshake completes, the green success state holds for about 0.9 seconds before the ready-to-ride
+Three still dots link the display and phone icons while the screen waits for Glimpse. The dots light up in sequence as the connection is established. Once the protocol handshake completes, the green success state holds for about 0.9 seconds before the ready-to-ride
 page, which prompts you to choose a destination on the phone. The page keeps switching with state
 as planning starts and the route arrives.
 
@@ -278,7 +277,7 @@ as planning starts and the route arrives.
 
 ### Demo navigation
 
-The app offers a "demo navigation" entry point that uses the following public places as a fixed
+The app offers a "Demo navigation" entry under Settings that uses the following public places as a fixed
 demo scenario:
 
 **Near Building D of the Jinan Big Data Industry Base → near Inspur Group headquarters.**
@@ -300,7 +299,7 @@ For where the demo roads come from, how the data is generated and the OSM attrib
 
 After the first install and configuration, a navigation session goes in this order:
 
-1. Power on the round display and open MOTO GPS on the iPhone.
+1. Power on the round display and open Glimpse on the iPhone.
 2. Check the connection state; on first pairing follow the iOS prompts to complete Bluetooth pairing
    and grant permissions.
 3. Enter a destination, or choose a destination from recent places.
@@ -459,7 +458,7 @@ replace `PORT` with the actual USB serial port:
 idf.py -C platforms/esp32 -p PORT flash monitor
 ```
 
-The device advertises as `MOTO GPS` after it boots. Open the iPhone app to complete pairing and the
+The device advertises as `Glimpse` after it boots. Open the iPhone app to complete pairing and the
 handshake, and once the round display reaches the ready-to-ride page you can choose a route
 following the usage flow above.
 
@@ -558,7 +557,6 @@ backend            Node.js AMap and Protomaps gateway, cache (the key stays on t
 platforms/esp32    Waveshare board support, BLE, QMI8658, display and power
 shared             shared navigation core, protocol, LVGL UI, OSM demo and map data
 platforms/web      LVGL / Wasm debugging shell
-website            Glimpse website source and deployment notes
 tests              native C++ tests
 scripts            web build, font and OSM map tools
 ```
@@ -590,7 +588,7 @@ The 2026-09-16 round passed 9 native C++ test suites, 60 backend tests and 12 Sw
 with a recorded pass of 13 BLE policy tests. Demo fixture consistency and map database integrity
 checks also passed. These results verify code and data paths, not completed road, extended
 lock-screen or battery-life acceptance.
-See the [recent update](docs/UPDATES_2026-09-16.en.md) for this round's scope; the first public
+See the [recent update](docs/UPDATES_2026-11-30.en.md) for this round's scope; the first public
 snapshot's historical results remain in the [release check record](docs/RELEASE_CHECKS.en.md), and
 checks after submission are on
 [GitHub Actions](https://github.com/mx3353672833-debug/moto-gps-waveshare/actions/workflows/checks.yml).
@@ -628,7 +626,7 @@ focuses on:
 - Power-off, wake, battery life and temperature rise on USB, battery and combined supply.
 
 The feature descriptions describe what the source currently implements; see the
-[recent update](docs/UPDATES_2026-09-16.en.md) for the latest release and verification limits, and
+[recent update](docs/UPDATES_2026-11-30.en.md) for the latest release and verification limits, and
 [Known issues](docs/KNOWN_ISSUES.en.md) for historical issues.
 When reporting a problem, include the board model, firmware version, iOS version, reproduction steps
 and redacted logs, so that positioning, gateway, protocol and display issues can be told apart.

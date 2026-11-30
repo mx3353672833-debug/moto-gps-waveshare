@@ -394,7 +394,7 @@ void test_route_window_uses_geometry_metres_and_survives_dense_vertices() {
   CHECK(view.route_view_point_count >= 2);
   CHECK(view.route_view_point_count <= kRouteViewPointCapacity);
   CHECK((last.longitude_deg - first.longitude_deg) * longitude_metres >
-        490.0);
+        1'190.0);
 }
 
 void test_residential_exit_retains_close_corners_after_a_long_detour() {

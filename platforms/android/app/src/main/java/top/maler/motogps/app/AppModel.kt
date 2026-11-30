@@ -54,7 +54,7 @@ private class PreferencesStore(context: Context) : KeyValueStore {
 }
 
 enum class RoundDisplayPage(val wireId: Int, val title: String) {
-    SPEED(1, "码表"), COMPASS(2, "指南针"), MUSIC(3, "音乐");
+    SPEED(1, "码表"), COMPASS(2, "指南针"), MUSIC(3, "音乐"), CAMERA(4, "运动相机");
 
     data class Entry(val page: RoundDisplayPage, val visible: Boolean)
 
@@ -65,12 +65,12 @@ enum class RoundDisplayPage(val wireId: Int, val title: String) {
                     entries.firstOrNull { id == it.wireId || id == -it.wireId }?.let { Entry(it, id > 0) }
                 }
             }.orEmpty()
-            return if (saved.size == entries.size && saved.map { it.page }.toSet().size == entries.size)
-                saved else entries.map { Entry(it, true) }
+            val ordered = saved.distinctBy { it.page }
+            return ordered + entries.filter { page -> ordered.none { it.page == page } }.map { Entry(it, true) }
         }
 
-        fun pack(pages: List<Entry>): Int = pages.filter { it.visible }.foldIndexed(0) { i, packed, entry ->
-            packed or (entry.page.wireId shl (2 * i))
+        fun pack(pages: List<Entry>, legacy: Boolean = true): Int = pages.filter { it.visible && (!legacy || it.page != CAMERA) }.foldIndexed(0) { i, packed, entry ->
+            packed or (entry.page.wireId shl ((if (legacy) 2 else 3) * i))
         }
     }
 }
@@ -91,6 +91,18 @@ class AppModel(private val context: Context) {
         private set
     var displayPages by mutableStateOf(RoundDisplayPage.read(preferences.getString("round_display_pages_v1")))
         private set
+    val cameras = top.maler.motogps.camera.ActionCameras(context, scope)
+    var brightness by mutableStateOf(preferences.getString("display-brightness")?.toIntOrNull()?.coerceIn(1,100) ?: 70)
+        private set
+    fun changeBrightness(value: Int) {
+        brightness=value.coerceIn(1,100)
+        preferences.putString("display-brightness",brightness.toString())
+        syncSettings()
+    }
+    private fun syncSettings() {
+        bluetooth.setDisplayPageOrder(RoundDisplayPage.pack(displayPages))
+        bluetooth.setDisplaySettings(brightness,RoundDisplayPage.pack(displayPages,legacy=false))
+    }
     var navigationFailure by mutableStateOf<String?>(null)
         private set
     var isNavigationActive by mutableStateOf(false)
@@ -154,14 +166,25 @@ class AppModel(private val context: Context) {
         gatewayClient = gatewayBaseUrl?.let(::GatewayClient)
         surroundingMap = SurroundingMapStore(context, scope, gatewayBaseUrl)
         recentPlaces = loadRecentPlaces()
-        bluetooth.setDisplayPageOrder(RoundDisplayPage.pack(displayPages))
+        syncSettings()
+        cameras.onUpdate = bluetooth::sendCamera
+        media.onArtworkChange = bluetooth::sendArtwork
 
         surroundingMap.onScene = { scene -> bluetooth.sendMapScene(scene.toBleInput()) }
-        bluetooth.onSnapshotChange = { snapshot -> device = snapshot }
+        bluetooth.onSnapshotChange = { snapshot ->
+            val justConnected = !device.isReady && snapshot.isReady
+            device = snapshot
+            if (justConnected) cameras.onRoundDisplayReady()
+        }
         bluetooth.onDeviceCommand = { command ->
             when (command.kind) {
                 0 -> runtime?.let { if (it.selectDisplayPage(command.page)) BleCommandDisposition.ACCEPTED else BleCommandDisposition.UNSUPPORTED }
                     ?: BleCommandDisposition.INVALID_STATE
+                20,21 -> {
+                    val focus = if(command.kind == 20) top.maler.motogps.map.OfflineMapPointE6(command.browseLatE6,command.browseLonE6) else null
+                    if(surroundingMap.setBrowseFocus(focus)) BleCommandDisposition.ACCEPTED else BleCommandDisposition.INVALID_STATE
+                }
+                22,23 -> if (cameras.record(command.kind==22, command.cameraToken)) BleCommandDisposition.ACCEPTED else BleCommandDisposition.INVALID_STATE
                 in 16..19 -> media.handleDeviceCommand(command.kind)
                 else -> BleCommandDisposition.UNSUPPORTED
             }
@@ -196,6 +219,7 @@ class AppModel(private val context: Context) {
         started = true
         searchLocation.prepare()
         media.start()
+        cameras.restore()
         hasMediaAccess = media.hasAccess
         bluetooth.connect()
     }
@@ -244,7 +268,7 @@ class AppModel(private val context: Context) {
         }
 
     val activeDestinationName: String
-        get() = if (isDemoActive) "MOTO GPS 演示路线" else selectedPlace?.name ?: "目的地"
+        get() = if (isDemoActive) "Glimpse 演示路线" else selectedPlace?.name ?: "目的地"
 
     val phaseDetail: String
         get() {
@@ -596,7 +620,7 @@ class AppModel(private val context: Context) {
         preferences.putString("round_display_pages_v1", pages.joinToString(",") {
             (if (it.visible) it.page.wireId else -it.page.wireId).toString()
         })
-        bluetooth.setDisplayPageOrder(RoundDisplayPage.pack(pages))
+        syncSettings()
     }
 
     fun toggleDeviceConnection() = bluetooth.toggleConnection()

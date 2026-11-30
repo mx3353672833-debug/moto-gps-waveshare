@@ -42,6 +42,7 @@ lv_display_t *board_port_get_display(void);
  * never appear between panel reset and the boot animation.
  */
 esp_err_t board_port_reveal_display(void);
+esp_err_t board_port_set_brightness(uint8_t percent);
 
 /**
  * Lock LVGL for calls made outside the board-owned LVGL task.
@@ -55,8 +56,20 @@ void board_port_unlock(void);
 /** GPIO3/SYS_OUT is high while the case PWR key is physically held. */
 bool board_port_power_button_pressed(void);
 
+typedef struct {
+  bool usb_present;
+  bool charging;
+  int percent;  // -1 when the battery or its gauge reading is unavailable.
+} board_battery_t;
+
+esp_err_t board_port_read_battery(board_battery_t *battery);
+esp_err_t board_port_power_on_source(uint8_t *source);
+esp_err_t board_port_set_panel_visible(bool visible);
+/** Drain queued QSPI DMA while holding the LVGL lock. */
+esp_err_t board_port_wait_display_idle(void);
+
 /**
- * Request AXP2101 software power-off. Keep a deep-sleep fallback in the caller
+ * Request AXP2101 software power-off. Keep a sleep fallback in the caller
  * for the USB-powered case until all three supply combinations are bench-tested.
  */
 esp_err_t board_port_power_off(void);

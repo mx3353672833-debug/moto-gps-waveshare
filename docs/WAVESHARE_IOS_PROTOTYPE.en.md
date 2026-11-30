@@ -80,8 +80,7 @@ an LIS2MDL/IIS2MDC and do a full-device magnetic calibration.
 
 ## Current startup and test interaction
 
-- iOS uses a black-background white `MOTO GPS` Launch Screen; on power-up the ESP32 plays a fade-in,
-  hold and fade-out of the same-named logo on a 1.25-second cadence.
+- The iOS launch screen shows the Glimpse turn mark in the system’s light or dark appearance. On power-up, the ESP32 fades the white Glimpse wordmark in and out on black over about 1.25 seconds.
 - The round-display page indicator dots appear after power-up, a touch or a page change, and hide
   automatically after 5 seconds of no operation, so that they do not occupy the rider's view for
   long.
@@ -120,16 +119,15 @@ an LIS2MDL/IIS2MDC and do a full-device magnetic calibration.
 
 ### Round-display connection lifecycle
 
-When navigation is not yet available it no longer stays on a fake navigation page with `0 m`, and
-instead the shared LVGL shows the complete state:
+The shared LVGL view follows the phone connection and the route state. The display pairs each English title with a Chinese instruction.
 
 | Condition | Round-display text | Graphics and animation |
 | --- | --- | --- |
-| Phone offline | `CONNECT PHONE` / `Open the phone app` | Phone outline with a slow circular scan |
-| BLE link set-up or protocol handshake | `CONNECTING` / `Establishing the connection` | The same phone graphic, with the scan speeded up |
-| Going from offline to online | `CONNECTED` / `Connection succeeded` | A green circle and tick breathing gently, automatically moving to the next state after about 920 ms |
-| Online but with no valid route | `READY TO RIDE` / `Choose a destination on the phone` | A black-and-white route start/end graphic breathing gently |
-| `route_request_in_flight` | `BUILDING ROUTE` / `Building the route` | A white dot moving along the route graphic |
+| Phone offline | `Waiting for phone` / 请打开手机应用 | Three stationary pale-blue dots between the round display and the phone |
+| BLE link set-up or protocol handshake | `Connecting` / 正在建立连接 | The dots light up in sequence from the phone towards the round display |
+| Going from offline to online | `Connected` / 连接成功 | A green circle and tick breathing gently, automatically moving to the next state after about 920 ms |
+| Online but with no valid route | `Ready to ride` / 请在手机选择目的地 | A black-and-white route start/end graphic breathing gently |
+| `route_request_in_flight` | `Building route` / 正在规划路线 | A white dot moving along the route graphic |
 | A valid route already exists, or the on-device demo is explicitly enabled | The lifecycle overlay is hidden | The overlay fades out and the real navigation screen appears |
 
 A normal state switch first fades the old content out over 140 ms and then fades the new content in

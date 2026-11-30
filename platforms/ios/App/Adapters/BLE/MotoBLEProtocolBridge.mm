@@ -60,6 +60,7 @@ moto::ble::DisplayPage DisplayPageFromName(NSString *name) {
   if ([name isEqualToString:@"speed"]) return moto::ble::DisplayPage::Speed;
   if ([name isEqualToString:@"compass"]) return moto::ble::DisplayPage::Compass;
   if ([name isEqualToString:@"music"]) return moto::ble::DisplayPage::Music;
+  if ([name isEqualToString:@"camera"]) return moto::ble::DisplayPage::Camera;
   return moto::ble::DisplayPage::Navigation;
 }
 
@@ -162,6 +163,18 @@ moto::ble::MediaState MediaStateFromInput(MotoBLEMediaStateInput *input) {
   return state;
 }
 
+moto::ble::ActionCameraState ActionCameraStateFromInput(
+    MotoBLEActionCameraStateInput *input) {
+  moto::ble::ActionCameraState state;
+  state.brand = static_cast<moto::ble::CameraBrand>(input.brand);
+  state.state = static_cast<moto::ble::CameraRecordingState>(input.state);
+  state.battery_percent = input.batteryPercent;
+  state.elapsed_s = input.elapsedSeconds;
+  state.camera_token = input.cameraToken;
+  state.camera_name = Utf8Prefix(input.cameraName, moto::ble::kMaxCameraNameBytes);
+  return state;
+}
+
 moto::ble::MapRoadClass MapRoadClassFromName(NSString *name) {
   if ([name isEqualToString:@"motorway"]) return moto::ble::MapRoadClass::Motorway;
   if ([name isEqualToString:@"primary"]) return moto::ble::MapRoadClass::Primary;
@@ -245,9 +258,14 @@ moto::ble::ConnectionStatus PhoneConnectionStatus(
                         moto::ble::CapabilityMediaState |
                         moto::ble::CapabilityTouchCommands |
                         moto::ble::CapabilityMusicCommands |
+                        moto::ble::CapabilityCameraPreRecording |
+                        moto::ble::CapabilityDisplaySettings |
+                        moto::ble::CapabilityMediaArtwork |
                         moto::ble::CapabilityCommandAck |
                         moto::ble::CapabilityMapScene |
-                        moto::ble::CapabilityDisplayPageOrder;
+                        moto::ble::CapabilityDisplayPageOrder |
+                        moto::ble::CapabilityMapBrowse |
+                        moto::ble::CapabilityActionCamera;
   status.session_id = session_id;
   status.max_frame_size =
       static_cast<std::uint16_t>(storage->maximum_frame_size);
@@ -283,6 +301,20 @@ moto::ble::ConnectionStatus PhoneConnectionStatus(
     _sourceName = @"APPLE MUSIC";
     _trackTitle = @"";
     _artistName = @"";
+  }
+  return self;
+}
+
+@end
+
+@implementation MotoBLEActionCameraStateInput
+
+- (instancetype)init {
+  self = [super init];
+  if (self) {
+    _batteryPercent = moto::ble::kUnknownCameraBatteryPercent;
+    _elapsedSeconds = moto::ble::kUnknownCameraElapsedSeconds;
+    _cameraName = @"";
   }
   return self;
 }
@@ -334,6 +366,9 @@ moto::ble::ConnectionStatus PhoneConnectionStatus(
 @property(nonatomic, readwrite) uint16_t x;
 @property(nonatomic, readwrite) uint16_t y;
 @property(nonatomic, readwrite) uint32_t eventTimeMs;
+@property(nonatomic, readwrite) int32_t browseLatitudeE6;
+@property(nonatomic, readwrite) int32_t browseLongitudeE6;
+@property(nonatomic, readwrite) uint32_t cameraToken;
 @end
 
 @implementation MotoBLEDeviceCommand
@@ -388,6 +423,38 @@ moto::ble::ConnectionStatus PhoneConnectionStatus(
 
 - (uint16_t)lastEncodedSequence {
   return static_cast<CodecStorage *>(_storage)->last_encoded_sequence;
+}
+
++ (uint32_t)mediaArtworkCapability {
+  return moto::ble::CapabilityMediaArtwork;
+}
+
++ (uint32_t)displaySettingsCapability {
+  return moto::ble::CapabilityDisplaySettings;
+}
+
++ (uint32_t)cameraPreRecordingCapability {
+  return moto::ble::CapabilityCameraPreRecording;
+}
+
++ (uint32_t)actionCameraCapability {
+  return moto::ble::CapabilityActionCamera;
+}
+
++ (uint8_t)cameraStartRecordingCommand {
+  return static_cast<uint8_t>(moto::ble::DeviceCommandKind::CameraStartRecording);
+}
+
++ (uint8_t)cameraStopRecordingCommand {
+  return static_cast<uint8_t>(moto::ble::DeviceCommandKind::CameraStopRecording);
+}
+
++ (uint8_t)unknownCameraBatteryPercent {
+  return moto::ble::kUnknownCameraBatteryPercent;
+}
+
++ (uint32_t)unknownCameraElapsedSeconds {
+  return moto::ble::kUnknownCameraElapsedSeconds;
 }
 
 + (NSString *)serviceUUIDString {
@@ -507,6 +574,36 @@ moto::ble::ConnectionStatus PhoneConnectionStatus(
                        0, error);
 }
 
+- (NSArray<NSData *> *)encodeArtworkForTrack:(uint32_t)track
+                                    firstRow:(uint8_t)firstRow
+                                      pixels:(NSData *)pixels
+                                       error:(NSError **)error {
+  moto::ble::MediaArtwork chunk;
+  chunk.track_token = track;
+  chunk.first_row = firstRow;
+  if (pixels.length > 0) {
+    const auto *bytes = static_cast<const uint8_t *>(pixels.bytes);
+    chunk.pixels.assign(bytes, bytes + pixels.length);
+  }
+  return EncodeMessage(static_cast<CodecStorage *>(_storage),
+                       moto::ble::Message{std::move(chunk)}, 0, error);
+}
+
+- (NSArray<NSData *> *)encodeDisplaySettingsWithBrightness:(uint8_t)brightness
+                                                  pageOrder:(uint16_t)pageOrder
+                                                      error:(NSError **)error {
+  const moto::ble::DisplaySettings settings{brightness, pageOrder};
+  return EncodeMessage(static_cast<CodecStorage *>(_storage),
+                       moto::ble::Message{settings}, 0, error);
+}
+
+- (NSArray<NSData *> *)encodeActionCameraState:(MotoBLEActionCameraStateInput *)input
+                                         error:(NSError **)error {
+  return EncodeMessage(static_cast<CodecStorage *>(_storage),
+                       moto::ble::Message{ActionCameraStateFromInput(input)},
+                       0, error);
+}
+
 - (NSArray<NSData *> *)encodeMapScene:(MotoBLEMapSceneInput *)input
                                  error:(NSError **)error {
   auto *storage = static_cast<CodecStorage *>(_storage);
@@ -617,6 +714,9 @@ moto::ble::ConnectionStatus PhoneConnectionStatus(
   value.x = command->x;
   value.y = command->y;
   value.eventTimeMs = command->event_time_ms;
+  value.browseLatitudeE6 = command->browse_focus.latitude_e6;
+  value.browseLongitudeE6 = command->browse_focus.longitude_e6;
+  value.cameraToken = command->camera_token;
   inbound.deviceCommand = value;
   return inbound;
 }

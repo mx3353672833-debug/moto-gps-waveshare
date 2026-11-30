@@ -98,7 +98,7 @@ fun DeviceScreen(model: AppModel, actions: DeviceActions, onBack: () -> Unit) {
     val name = when (val c = device.connection) {
         is BleDeviceSnapshot.Connection.Connected -> c.name
         is BleDeviceSnapshot.Connection.Connecting -> c.name
-        else -> "MOTO GPS"
+        else -> "Glimpse"
     }
     val detail = when (val c = device.connection) {
         is BleDeviceSnapshot.Connection.Connected ->
@@ -106,7 +106,7 @@ fun DeviceScreen(model: AppModel, actions: DeviceActions, onBack: () -> Unit) {
         is BleDeviceSnapshot.Connection.Failed ->
             if (c.message.contains("靠近") || c.message.contains("配对")) c.message else "${c.message}。请确认圆屏已开机并靠近手机。"
         BleDeviceSnapshot.Connection.BluetoothUnavailable -> "请开启手机蓝牙。"
-        BleDeviceSnapshot.Connection.PermissionRequired -> "请允许 MOTO GPS 查找并连接附近的蓝牙设备。"
+        BleDeviceSnapshot.Connection.PermissionRequired -> "请允许 Glimpse 查找并连接附近的蓝牙设备。"
         BleDeviceSnapshot.Connection.Scanning -> "请将已开机的圆屏放在手机附近。"
         is BleDeviceSnapshot.Connection.Connecting -> c.detail ?: "请将已开机的圆屏放在手机附近。"
         BleDeviceSnapshot.Connection.Idle -> "连接你的圆屏，在车把上查看导航。"
@@ -147,6 +147,19 @@ fun DeviceScreen(model: AppModel, actions: DeviceActions, onBack: () -> Unit) {
                     else -> ActionRow(connectionActionTitle, Icons.Default.Bluetooth, showChevron = false, onClick = model::toggleDeviceConnection)
                 }
             }
+            section("brightness",header="屏幕亮度",footer=when {
+                !device.isReady -> "连接圆屏后同步。"
+                !device.supportsSettings -> "请更新圆屏固件以调节亮度。"
+                else -> null
+            }) {
+                Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp)) {
+                    var slider by remember(model.brightness) { mutableStateOf(model.brightness.toFloat()) }
+                    Text("${slider.toInt()}%")
+                    androidx.compose.material3.Slider(value=slider, onValueChange={ slider=it },
+                        onValueChangeFinished={ model.changeBrightness(slider.toInt()) }, valueRange=1f..100f,
+                        modifier=Modifier.semantics { contentDescription="圆屏亮度" })
+                }
+            }
             section("display-pages", header = "圆屏页面", footer =
                 "列表从上到下，对应圆屏从左到右。关闭的页面会被跳过。" + when {
                     !device.isReady -> "连接圆屏后自动同步。"
@@ -176,7 +189,7 @@ fun DeviceScreen(model: AppModel, actions: DeviceActions, onBack: () -> Unit) {
             }
             section(
                 "forget",
-                footer = "换了一块圆屏或配对异常时使用。若反复配对失败，请在系统蓝牙设置里删除 MOTO GPS，并在圆屏上清除配对后重试。",
+                footer = "换了一块圆屏或配对异常时使用。若反复配对失败，请在系统蓝牙设置里删除 Glimpse，并在圆屏上清除配对后重试。",
             ) {
                 ActionRow("忘记这块圆屏并重新搜索", Icons.Outlined.LinkOff, showChevron = false, onClick = model::forgetDevice)
             }
@@ -199,7 +212,7 @@ fun DeviceScreen(model: AppModel, actions: DeviceActions, onBack: () -> Unit) {
             section(
                 "music",
                 header = "音乐控制",
-                footer = "授权“通知使用权”后，圆屏可显示正在播放的歌曲，并控制上一首、播放/暂停、下一首。支持提供系统媒体会话的播放器，例如网易云音乐、QQ 音乐、Spotify。MOTO GPS 不读取通知内容。",
+                footer = "授权“通知使用权”后，圆屏可显示正在播放的歌曲，并控制上一首、播放/暂停、下一首。支持提供系统媒体会话的播放器，例如网易云音乐、QQ 音乐、Spotify。Glimpse 不读取通知内容。",
             ) {
                 StatusRow(
                     "圆屏控制音乐",
@@ -322,7 +335,7 @@ fun DataUseScreen(onBack: () -> Unit) {
             section("bluetooth", header = "蓝牙与音乐") {
                 BodyText("连接圆屏后，导航、速度及周边地图通过加密的蓝牙连接同步。开启“通知使用权”后，正在播放的曲名、歌手和播放状态也会同步到圆屏，圆屏可控制上一首、播放或暂停、下一首。")
                 SectionDivider()
-                BodyText("音乐信息不发送到 MOTO GPS 的导航服务器，也不读取通知内容。不开启音乐控制不影响地点搜索和导航。")
+                BodyText("音乐信息不发送到 Glimpse 的导航服务器，也不读取通知内容。不开启音乐控制不影响地点搜索和导航。")
             }
             section("storage", header = "存储与清理") {
                 BodyText("最近地点、已连接圆屏的蓝牙地址和下载地图保存在手机上。首页可清空最近搜索；地图与离线下载页面可删除下载包、清理临时缓存。卸载 App 会移除它的本地数据。")

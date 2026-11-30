@@ -215,6 +215,7 @@ moto::nav::DisplayPage map_page(moto::ble::DisplayPage page) {
     case In::Speed: return Out::Speed;
     case In::Compass: return Out::Compass;
     case In::Music: return Out::Music;
+    case In::Camera: return Out::Camera;
   }
   return Out::Navigation;
 }
@@ -224,6 +225,7 @@ moto::ble::DisplayPage map_page(moto_ui_page_t page) {
     case MOTO_UI_PAGE_SPEED: return moto::ble::DisplayPage::Speed;
     case MOTO_UI_PAGE_COMPASS: return moto::ble::DisplayPage::Compass;
     case MOTO_UI_PAGE_MUSIC: return moto::ble::DisplayPage::Music;
+    case MOTO_UI_PAGE_CAMERA: return moto::ble::DisplayPage::Camera;
     case MOTO_UI_PAGE_NAVIGATION:
     case MOTO_UI_PAGE_COUNT:
     default: return moto::ble::DisplayPage::Navigation;
@@ -289,7 +291,9 @@ void PhoneNavBridge::set_sender(SendCallback callback,
 
 void PhoneNavBridge::install_ui_callbacks() {
   moto_nav_ui_set_page_change_callback(page_changed, this);
+  moto_nav_ui_set_map_focus_callback(map_focus_changed, this);
   moto_nav_ui_set_music_command_callback(music_command, this);
+  moto_nav_ui_set_camera_command_callback(camera_command, this);
   moto_nav_ui_set_demo_change_callback(demo_changed, this);
 }
 
@@ -332,7 +336,14 @@ void PhoneNavBridge::on_link_state(bool active) {
       phone_snapshot.network = moto::nav::NetworkState::Connecting;
     } else {
       phone_session_id_ = 0;
+      display_settings_negotiated_ = false;
+      artwork_negotiated_ = false;
+      pre_recording_negotiated_ = false;
+      artwork_rows_ = 0;
+      artwork_.clear();
+      page_selected_ms_ = 0;
       display_page_order_negotiated_ = false;
+      map_browse_negotiated_ = false;
       phone_snapshot.network = moto::nav::NetworkState::Offline;
       phone_snapshot.gnss_stale = true;
       phone_snapshot.has_usable_fix = false;
@@ -345,13 +356,14 @@ void PhoneNavBridge::on_link_state(bool active) {
       heading_fusion_.reset();
       last_motion_present_ms_ = 0;
       music_page_enabled_ = false;
+      camera_negotiated_ = false;
+      camera_state_ = {};
+      camera_received_ms_ = 0;
       media_state_ = {};
-      media_state_.source_name = "iPhone";
-      media_state_.track_title = "等待连接";
     }
   }
   const std::uint32_t flags = static_cast<std::uint32_t>(RenderNavigation) |
-      (active ? 0U : static_cast<std::uint32_t>(RenderMedia));
+      (active ? 0U : static_cast<std::uint32_t>(RenderMedia | RenderCamera | RenderArtwork));
   request_render(flags);
 }
 
@@ -523,10 +535,34 @@ moto::ble::AckStatus PhoneNavBridge::on_message(
               moto::ble::CapabilityMusicCommands;
           const bool media = value.state == moto::ble::ConnectionState::Ready &&
               (value.capabilities & required_media) == required_media;
+          const bool camera = value.state == moto::ble::ConnectionState::Ready &&
+              (value.capabilities & moto::ble::CapabilityActionCamera) != 0U;
+          bool reset_camera = false;
           {
             const std::lock_guard<std::mutex> lock(state_mutex_);
+            const bool ready = value.state == moto::ble::ConnectionState::Ready;
+            display_settings_negotiated_ = ready &&
+                (value.capabilities & moto::ble::CapabilityDisplaySettings);
+            if (ready && !display_settings_negotiated_) has_extended_order_ = false;
+            pre_recording_negotiated_ = ready &&
+                (value.capabilities & moto::ble::CapabilityCameraPreRecording);
+            artwork_negotiated_ = ready && media &&
+                (value.capabilities & moto::ble::CapabilityMediaArtwork);
+            if (!artwork_negotiated_ || phone_session_id_ != value.session_id) {
+              artwork_rows_ = 0;
+              artwork_.clear();
+              media_state_ = {};
+            }
+            reset_camera = !camera || phone_session_id_ != value.session_id;
+            camera_negotiated_ = camera;
+            if (reset_camera) {
+              camera_state_ = {};
+              camera_received_ms_ = 0;
+            }
             phone_session_id_ = value.session_id;
             music_page_enabled_ = media;
+            map_browse_negotiated_ = value.state == moto::ble::ConnectionState::Ready &&
+                (value.capabilities & moto::ble::CapabilityMapBrowse) != 0;
             display_page_order_negotiated_ = value.state == moto::ble::ConnectionState::Ready &&
                 (value.capabilities & moto::ble::CapabilityDisplayPageOrder) != 0U;
             switch (value.state) {
@@ -545,7 +581,7 @@ moto::ble::AckStatus PhoneNavBridge::on_message(
               break;
             }
           }
-          present_navigation();
+          request_render(RenderNavigation | RenderArtwork | (reset_camera ? RenderCamera : 0U));
         } else if constexpr (std::is_same_v<T, moto::ble::Heartbeat>) {
           bool changed = false;
           {
@@ -553,7 +589,7 @@ moto::ble::AckStatus PhoneNavBridge::on_message(
             if (phone_session_id_ != 0 && value.session_id != phone_session_id_) {
               return moto::ble::AckStatus::InvalidState;
             }
-            if (display_page_order_negotiated_ && phone_session_id_ != 0 &&
+            if (!display_settings_negotiated_ && display_page_order_negotiated_ && phone_session_id_ != 0 &&
                 ui_phone_connection_ == MOTO_UI_PHONE_ONLINE &&
                 (value.status_flags & moto::ble::kDisplayPageOrderPresent) != 0U) {
               const auto order = static_cast<std::uint8_t>(value.status_flags & 0x3FU);
@@ -572,6 +608,36 @@ moto::ble::AckStatus PhoneNavBridge::on_message(
           consume_traffic(value);
         } else if constexpr (std::is_same_v<T, moto::ble::MediaState>) {
           consume_media(value);
+        } else if constexpr (std::is_same_v<T, moto::ble::DisplaySettings>) {
+          {
+            const std::lock_guard<std::mutex> lock(state_mutex_);
+            if (!link_active_ || !display_settings_negotiated_) return moto::ble::AckStatus::Unsupported;
+            if (!has_extended_order_ || brightness_percent_ != value.brightness_percent ||
+                extended_order_ != value.page_order)
+              ESP_LOGI(kTag, "Display settings: brightness=%u order=0x%03x",
+                       static_cast<unsigned>(value.brightness_percent), static_cast<unsigned>(value.page_order));
+            brightness_percent_ = value.brightness_percent;
+            extended_order_ = value.page_order;
+            has_extended_order_ = true;
+          }
+          request_render(RenderNavigation | RenderSettings);
+        } else if constexpr (std::is_same_v<T, moto::ble::MediaArtwork>) {
+          return consume_artwork(value);
+        } else if constexpr (std::is_same_v<T, moto::ble::ActionCameraState>) {
+          {
+            const std::lock_guard<std::mutex> lock(state_mutex_);
+            if (!link_active_ || !camera_negotiated_) {
+              return moto::ble::AckStatus::Unsupported;
+            }
+            if (value.state == moto::ble::CameraRecordingState::PreRecording && !pre_recording_negotiated_)
+              return moto::ble::AckStatus::Unsupported;
+            if (camera_state_.state != value.state || camera_state_.camera_token != value.camera_token)
+              ESP_LOGI(kTag, "Camera telemetry: brand=%u state=%u",
+                       static_cast<unsigned>(value.brand), static_cast<unsigned>(value.state));
+            camera_state_ = value;
+            camera_received_ms_ = monotonic_ms();
+          }
+          request_render(RenderCamera);
         } else if constexpr (std::is_same_v<T, moto::ble::MapScene>) {
           return consume_map_scene(value);
         } else if constexpr (std::is_same_v<T, moto::ble::Ack>) {
@@ -620,7 +686,13 @@ void PhoneNavBridge::consume_navigation(
 
     phone_snapshot.state = map_state(input.state);
     phone_snapshot.network = map_network(input.network);
-    phone_snapshot.display_page = map_page(input.display_page);
+    const auto incoming_page = map_page(input.display_page);
+    // A navigation snapshot can already be in flight when a glove swipe
+    // selects a page. Let the phone observe PageSelected before echoing it.
+    if (incoming_page == phone_snapshot.display_page) page_selected_ms_ = 0;
+    if (!page_selected_ms_ || monotonic_ms() - page_selected_ms_ > 1800U) {
+      phone_snapshot.display_page = incoming_page;
+    }
     phone_snapshot.has_destination = has_flag(
         input.flags, moto::ble::NavigationHasDestination);
     phone_snapshot.has_usable_fix = has_usable_fix;
@@ -791,11 +863,44 @@ void PhoneNavBridge::consume_traffic(
 }
 
 void PhoneNavBridge::consume_media(const moto::ble::MediaState& input) {
+  bool clear = false;
   {
     const std::lock_guard<std::mutex> lock(state_mutex_);
+    clear = !(input.flags & moto::ble::MediaConnected) || input.track_token != media_state_.track_token;
+    if (clear) {
+      artwork_rows_ = 0;
+      artwork_.clear();
+    }
     media_state_ = input;
   }
-  request_render(RenderMedia);
+  request_render(RenderMedia | (clear ? RenderArtwork : 0U));
+}
+
+moto::ble::AckStatus PhoneNavBridge::consume_artwork(const moto::ble::MediaArtwork& input) {
+  constexpr auto side = moto::ble::kArtworkSide;
+  constexpr auto stride = moto::ble::kArtworkRowBytes;
+  {
+    const std::lock_guard<std::mutex> lock(state_mutex_);
+    if (!link_active_ || !artwork_negotiated_) return moto::ble::AckStatus::Unsupported;
+    if (!(media_state_.flags & moto::ble::MediaConnected) || input.track_token != media_state_.track_token)
+      return moto::ble::AckStatus::InvalidState;
+    if (input.first_row == 0) artwork_rows_ = 0;
+    if (input.pixels.empty()) {
+      artwork_.clear();
+    } else {
+      artwork_staging_.resize(side * stride);
+      std::copy(input.pixels.begin(), input.pixels.end(),
+                artwork_staging_.begin() + input.first_row * stride);
+      const auto rows = input.pixels.size() / stride;
+      artwork_rows_ |= ((std::uint64_t{1} << rows) - 1) << input.first_row;
+      if (artwork_rows_ != (std::uint64_t{1} << side) - 1) return moto::ble::AckStatus::Ok;
+      artwork_.swap(artwork_staging_);
+      ESP_LOGI(kTag, "Media artwork complete: 40x40 RGB565");
+      artwork_rows_ = 0;
+    }
+  }
+  request_render(RenderArtwork);
+  return moto::ble::AckStatus::Ok;
 }
 
 moto::ble::AckStatus PhoneNavBridge::consume_map_scene(
@@ -943,6 +1048,10 @@ void PhoneNavBridge::render_pending() {
   const bool navigation = (requested & RenderNavigation) != 0U;
   const bool motion = !navigation && (requested & RenderMotion) != 0U;
   const bool media = (requested & RenderMedia) != 0U;
+  const bool camera = (requested & RenderCamera) != 0U;
+  const bool artwork = (requested & RenderArtwork) != 0U;
+  const bool settings = (requested & RenderSettings) != 0U;
+  std::uint8_t brightness = 0;
   {
     const std::lock_guard<std::mutex> lock(state_mutex_);
     if (navigation || motion) {
@@ -952,10 +1061,16 @@ void PhoneNavBridge::render_pending() {
       render_phone_connection_ = ui_phone_connection_;
       render_demo_active_ = demo_active_;
       render_music_page_enabled_ = music_page_enabled_;
-      render_page_order_ = page_order_;
+      render_extended_order_ = has_extended_order_;
+      render_page_order_ = has_extended_order_ ? extended_order_ : page_order_;
     }
+    if (settings) brightness = brightness_percent_;
+    if (artwork) render_artwork_ = artwork_;
     if (media) {
       render_media_state_ = media_state_;
+    }
+    if (camera) {
+      render_camera_state_ = camera_state_;
     }
   }
 
@@ -983,10 +1098,14 @@ void PhoneNavBridge::render_pending() {
     moto_nav_ui_set_demo_active(render_demo_active_ ? 1U : 0U);
     moto_nav_ui_set_music_page_enabled(
         render_music_page_enabled_ ? 1U : 0U);
-    moto_nav_ui_set_page_order(render_page_order_);
+    if (render_extended_order_) moto_nav_ui_set_display_order(render_page_order_);
+    else moto_nav_ui_set_page_order(static_cast<std::uint8_t>(render_page_order_));
     presenter_.apply_to_lvgl();
   } else if (motion) {
     moto_nav_ui_set_motion_state(&presenter_.ui_state());
+  }
+  if (settings && board_port_set_brightness(brightness) != ESP_OK) {
+    ESP_LOGW(kTag, "Panel brightness update failed");
   }
   if (media) {
     moto_music_state_t state{};
@@ -1002,6 +1121,18 @@ void PhoneNavBridge::render_pending() {
     state.liked =
         (render_media_state_.flags & moto::ble::MediaLiked) != 0U;
     moto_nav_ui_set_music_state(&state);
+  }
+  if (artwork) moto_nav_ui_set_artwork(render_artwork_.empty() ? nullptr : render_artwork_.data());
+  if (camera) {
+    const auto& value = render_camera_state_;
+    const moto_camera_state_t state = {
+        value.camera_name.c_str(), static_cast<moto_camera_phase_t>(value.state),
+        value.battery_percent == moto::ble::kUnknownCameraBatteryPercent
+            ? -1 : value.battery_percent,
+        value.elapsed_s, value.camera_token,
+    };
+    moto_nav_ui_set_camera_state(value.brand == moto::ble::CameraBrand::Unknown
+                                    ? nullptr : &state);
   }
   board_port_unlock();
 }
@@ -1024,6 +1155,7 @@ void PhoneNavBridge::page_changed(moto_ui_page_t page, void* context) {
   {
     const std::lock_guard<std::mutex> lock(self->state_mutex_);
     self->snapshot_.display_page = map_nav_page(page);
+    self->page_selected_ms_ = monotonic_ms();
   }
   self->present_navigation();
   self->send_page_command(page);
@@ -1032,6 +1164,16 @@ void PhoneNavBridge::page_changed(moto_ui_page_t page, void* context) {
 void PhoneNavBridge::music_command(moto_music_command_t command,
                                    void* context) {
   static_cast<PhoneNavBridge*>(context)->send_music_command(command);
+}
+
+bool PhoneNavBridge::camera_command(bool recording, std::uint32_t token,
+                                    void* context) {
+  moto::ble::DeviceCommand command;
+  command.kind = recording ? moto::ble::DeviceCommandKind::CameraStartRecording
+                           : moto::ble::DeviceCommandKind::CameraStopRecording;
+  command.page = moto::ble::DisplayPage::Camera;
+  command.camera_token = token;
+  return static_cast<PhoneNavBridge*>(context)->send_device_command(command);
 }
 
 void PhoneNavBridge::demo_changed(uint8_t enabled, void* context) {
@@ -1065,13 +1207,42 @@ void PhoneNavBridge::send_music_command(moto_music_command_t command) {
   send_device_command(output);
 }
 
-void PhoneNavBridge::send_device_command(moto::ble::DeviceCommand command) {
+bool PhoneNavBridge::map_focus_changed(bool browsing, std::int32_t latitude_e6,
+                                      std::int32_t longitude_e6, void* context) {
+  moto::ble::DeviceCommand command;
+  command.kind = browsing ? moto::ble::DeviceCommandKind::MapBrowse : moto::ble::DeviceCommandKind::MapFollow;
+  command.browse_focus = {latitude_e6, longitude_e6};
+  return static_cast<PhoneNavBridge*>(context)->send_device_command(command);
+}
+
+bool PhoneNavBridge::send_device_command(moto::ble::DeviceCommand command) {
   SendCallback sender = nullptr;
   void* sender_context = nullptr;
   {
     const std::lock_guard<std::mutex> lock(state_mutex_);
-    if (sender_ == nullptr || !link_active_) {
-      return;
+    const bool focus_command = command.kind == moto::ble::DeviceCommandKind::MapBrowse ||
+                               command.kind == moto::ble::DeviceCommandKind::MapFollow;
+    if (sender_ == nullptr || !link_active_ ||
+        (focus_command && (!map_browse_negotiated_ || demo_active_))) {
+      return false;
+    }
+    using Kind = moto::ble::DeviceCommandKind;
+    using Camera = moto::ble::CameraRecordingState;
+    if (command.kind == Kind::CameraStartRecording ||
+        command.kind == Kind::CameraStopRecording) {
+      const auto phase = camera_state_.state;
+      const bool explicit_actions = phase == Camera::StatusUnknown ||
+          phase == Camera::IdleFromCommand || phase == Camera::RecordingFromCommand;
+      const bool can_start = phase == Camera::Idle || phase == Camera::PreRecording ||
+                             phase == Camera::IdleCommandFailed;
+      const bool can_stop = phase == Camera::Recording || phase == Camera::RecordingCommandFailed;
+      if (!camera_negotiated_ || command.camera_token == 0U ||
+          command.camera_token != camera_state_.camera_token ||
+          monotonic_ms() - camera_received_ms_ >= 7'000U ||
+          (!explicit_actions &&
+           !(command.kind == Kind::CameraStartRecording ? can_start : can_stop))) {
+        return false;
+      }
     }
     sender = sender_;
     sender_context = sender_context_;
@@ -1085,6 +1256,6 @@ void PhoneNavBridge::send_device_command(moto::ble::DeviceCommand command) {
   const moto::ble::Message message = command;
   // Sending can block briefly and can cause Core/NimBLE callbacks. Never keep
   // state_mutex_ held across this boundary.
-  sender(message, moto::ble::AckRequested | moto::ble::Urgent,
+  return sender(message, moto::ble::AckRequested | moto::ble::Urgent,
          sender_context);
 }

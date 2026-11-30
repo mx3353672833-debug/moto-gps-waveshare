@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
@@ -84,6 +85,7 @@ import top.maler.motogps.nav.formatDistance
 
 class ScreenActions(
     val openDevice: () -> Unit,
+    val openCamera: () -> Unit,
     val openMaps: () -> Unit,
     val openGateway: () -> Unit,
     val openDataUse: () -> Unit,
@@ -107,7 +109,7 @@ fun HomeScreen(model: AppModel, actions: ScreenActions, searchFocus: FocusReques
                         Icon(Icons.Default.Settings, contentDescription = "网关设置")
                     }
                 },
-                actions = { DeviceToolbarButton(model, actions.openDevice) },
+                actions = { RecordingIndicator(model, actions.openCamera); DeviceToolbarButton(model, actions.openDevice) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },
@@ -209,14 +211,10 @@ fun HomeScreen(model: AppModel, actions: ScreenActions, searchFocus: FocusReques
                     )
                     SectionDivider()
                     ActionRow(
-                        "演示导航",
-                        Icons.Outlined.PlayCircle,
-                        subtitle = "先体验一次导航流程",
-                        showChevron = false,
-                        onClick = {
-                            focusManager.clearFocus()
-                            model.startDemoNavigation()
-                        },
+                        "连接运动相机",
+                        Icons.Outlined.Videocam,
+                        subtitle = model.cameras.status.name.ifBlank { "DJI Osmo · Insta360" },
+                        onClick = actions.openCamera,
                     )
                 }
                 section("settings") {
@@ -448,7 +446,7 @@ fun ActiveNavigationScreen(model: AppModel, actions: ScreenActions) {
         topBar = {
             TopAppBar(
                 title = { Text(if (model.isDemoActive) "演示导航" else "导航中") },
-                actions = { DeviceToolbarButton(model, actions.openDevice) },
+                actions = { RecordingIndicator(model,actions.openCamera); DeviceToolbarButton(model, actions.openDevice) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },

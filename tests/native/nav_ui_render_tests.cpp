@@ -4,6 +4,7 @@
 // transitions and label/geometry residue cleanup.
 
 #include "moto_nav_ui.h"
+#include "../../shared/nav_ui/src/map_camera.hpp"
 
 #include <lvgl.h>
 
@@ -13,6 +14,7 @@
 #include <cstring>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -226,12 +228,21 @@ void test_music_page_state_and_fallback() {
   music.artist_name = "新裤子";
   moto_nav_ui_set_music_state(&music);
   const Frame titled = capture();
+  std::vector<uint8_t> art(MOTO_ARTWORK_SIDE * MOTO_ARTWORK_SIDE * 2, 0x88);
+  moto_nav_ui_set_artwork(art.data());
+  const auto illustrated = capture();
+  CHECK(illustrated.hash != titled.hash);
+  moto_nav_ui_set_artwork(nullptr);
+  CHECK(capture().hash == titled.hash);
+  moto_nav_ui_set_artwork(art.data());
 
   // Emptying the strings must visibly clear the labels (no stale text).
   moto_music_state_t empty_state{};
   empty_state.connected = 1;
   moto_nav_ui_set_music_state(&empty_state);
   const Frame emptied = capture();
+  moto_nav_ui_set_artwork(nullptr);
+  CHECK(capture().hash == emptied.hash);
   CHECK(titled.hash != emptied.hash);
 
   // Disabling the music page while it is on screen must fall back to the
@@ -264,7 +275,49 @@ void test_phone_lifecycle_renders_deterministically() {
 
   moto_nav_ui_set_phone_connection(MOTO_UI_PHONE_CONNECTING);
   const Frame connecting = capture();
-  moto_nav_ui_set_phone_connection(MOTO_UI_PHONE_OFFLINE); CHECK(capture().hash == offline.hash);
+  CHECK(connecting.hash != offline.hash);
+  CHECK(connecting.hash != online.hash);
+  moto_nav_ui_set_phone_connection(MOTO_UI_PHONE_OFFLINE);
+  CHECK(capture().hash == offline.hash);
+}
+
+void test_camera_preference_and_recording_indicator() {
+  moto_ui_state_t state = base_state();
+  state.has_destination = 0;
+  state.route_point_count = 0;
+  state.mode = MOTO_UI_ACQUIRING_FIX;
+  moto_nav_ui_set_state(&state);
+  moto_nav_ui_set_phone_connection(MOTO_UI_PHONE_OFFLINE);
+  moto_nav_ui_set_camera_state(nullptr);
+  moto_nav_ui_set_display_order(4 | (2 << 3) | (1 << 6));
+  moto_nav_ui_set_page(MOTO_UI_PAGE_CAMERA);
+  CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_CAMERA);
+  moto_nav_ui_set_page(MOTO_UI_PAGE_NAVIGATION);
+  const auto idle = capture().hash;
+  moto_camera_state_t camera{"Sample", MOTO_CAMERA_RECORDING, 71, 93, 1};
+  moto_nav_ui_set_camera_state(&camera);
+  const auto recording = capture().hash;
+  CHECK(recording != idle);
+  camera.phase = MOTO_CAMERA_STOPPING;
+  moto_nav_ui_set_camera_state(&camera);
+  CHECK(capture().hash == recording);
+  camera.token = 2;
+  moto_nav_ui_set_camera_state(&camera);
+  CHECK(capture().hash == idle);
+  camera.phase = MOTO_CAMERA_PRE_RECORDING;
+  moto_nav_ui_set_camera_state(&camera);
+  CHECK(capture().hash == idle);
+  camera.phase = MOTO_CAMERA_RECORDING_FROM_COMMAND;
+  moto_nav_ui_set_camera_state(&camera);
+  CHECK(capture().hash == idle);
+  camera.phase = MOTO_CAMERA_STOPPING;
+  moto_nav_ui_set_camera_state(&camera);
+  CHECK(capture().hash == idle);
+  moto_nav_ui_set_page(MOTO_UI_PAGE_CAMERA);
+  moto_nav_ui_set_display_order(1);
+  CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_NAVIGATION);
+  moto_nav_ui_set_camera_state(nullptr);
+  moto_nav_ui_set_page_order(1U | (2U << 2U) | (3U << 4U));
 }
 
 void test_demo_mode_visual_contract() {
@@ -437,31 +490,340 @@ void test_display_swipes_follow_visible_page_order() {
   lv_indev_set_type(input, LV_INDEV_TYPE_POINTER);
   lv_indev_set_read_cb(input, read_test_touch);
   lv_indev_set_mode(input, LV_INDEV_MODE_EVENT);
-  const auto swipe = [input](bool left) {
+  const auto swipe = [input](int x, int y, int dx, unsigned step_ms) {
     touch_sample.state = LV_INDEV_STATE_PRESSED;
-    touch_sample.point = {left ? 310 : 150, 212};
+    touch_sample.point = {x, y};
     lv_indev_read(input);
     for(int i = 0; i < 8; ++i) {
-      touch_sample.point.x += left ? -20 : 20;
+      lv_tick_inc(step_ms);
+      touch_sample.point.x += dx;
+      lv_indev_read(input);
+      // Stationary samples are common between coordinate reports on CST9217.
       lv_indev_read(input);
     }
     touch_sample.state = LV_INDEV_STATE_RELEASED;
     lv_indev_read(input);
   };
-  swipe(false);
+  swipe(220, 200, 16, 25); // Center, right, wraps to last enabled page.
+  CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_SPEED);
+  swipe(260, 200, -16, 25);
   CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_NAVIGATION);
-  swipe(true);
+  swipe(397, 150, -16, 25); // Swiping over + also changes page.
   CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_MUSIC);
-  swipe(true);
+  swipe(250, 200, -16, 25);
   CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_SPEED);
-  swipe(true);
-  CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_SPEED);
-  swipe(false);
+  swipe(260, 200, -16, 25);
+  CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_NAVIGATION);
+  swipe(280, 379, -15, 100); // Slow deliberate swipe in the lower HUD.
   CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_MUSIC);
-  swipe(false);
+  swipe(200, 200, 16, 25);
   CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_NAVIGATION);
   lv_indev_delete(input);
   moto_nav_ui_set_page_order(1U | (2U << 2U) | (3U << 4U));
+}
+
+bool has_visible_label(lv_obj_t* object, const char* text) {
+  if (lv_obj_has_flag(object, LV_OBJ_FLAG_HIDDEN)) return false;
+  if (lv_obj_check_type(object, &lv_label_class) &&
+      std::strcmp(lv_label_get_text(object), text) == 0) return true;
+  for (uint32_t i = 0; i < lv_obj_get_child_count(object); ++i) {
+    if (has_visible_label(lv_obj_get_child(object, i), text)) return true;
+  }
+  return false;
+}
+
+void test_camera_page_controls_and_swipe() {
+  using CameraAction = std::pair<bool, uint32_t>;
+  std::vector<CameraAction> actions;
+  moto_nav_ui_set_camera_command_callback(
+      [](bool record, uint32_t token, void* context) {
+        static_cast<std::vector<CameraAction>*>(context)->emplace_back(record, token);
+        return true;
+      }, &actions);
+
+  moto_nav_ui_set_music_page_enabled(0);
+  moto_nav_ui_set_page_order(1U);  // Navigation, Speed.
+  moto_nav_ui_set_page(MOTO_UI_PAGE_CAMERA);
+  CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_NAVIGATION);
+  constexpr uint32_t osmo_token = 481U;
+  moto_camera_state_t camera{"Osmo Action 5 Pro", MOTO_CAMERA_IDLE, 76,
+                              UINT32_MAX, osmo_token};
+  moto_nav_ui_set_camera_state(&camera);
+  moto_nav_ui_set_page(MOTO_UI_PAGE_SPEED);
+  pump();
+
+  auto* input = lv_indev_create();
+  lv_indev_set_type(input, LV_INDEV_TYPE_POINTER);
+  lv_indev_set_read_cb(input, read_test_touch);
+  lv_indev_set_mode(input, LV_INDEV_MODE_EVENT);
+  const auto touch = [input](int x, int y, bool down) {
+    touch_sample.point = {x, y};
+    touch_sample.state = down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    lv_indev_read(input);
+  };
+  const auto tap = [&](int x, int y) {
+    touch(x, y, true);
+    lv_tick_inc(40);
+    touch(x, y, false);
+  };
+  const auto swipe = [&](int x, int y, int dx) {
+    touch(x, y, true);
+    for (int i = 0; i < 8; ++i) {
+      lv_tick_inc(20);
+      x += dx;
+      touch(x, y, true);
+    }
+    touch(x, y, false);
+  };
+  const auto has_label = [](const char* text) {
+    return has_visible_label(lv_screen_active(), text);
+  };
+
+  swipe(260, 200, -16);
+  CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_CAMERA);
+  const Frame ready = capture();
+  CHECK(has_label("Osmo Action 5 Pro"));
+  CHECK(has_label("READY"));
+  CHECK(has_label("CAMERA  76%"));
+  CHECK(has_label("--:--"));
+
+  auto nav = base_state();
+  nav.page = MOTO_UI_PAGE_CAMERA;
+  moto_nav_ui_set_state(&nav);
+  CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_CAMERA);
+
+  // This swipe starts and ends within the wide record button.
+  swipe(295, 360, -16);
+  CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_NAVIGATION);
+  CHECK(actions.empty());
+  swipe(200, 200, 16);
+  CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_CAMERA);
+  pump();
+
+  touch(233, 360, true);
+  lv_tick_inc(700);
+  touch(233, 360, true);
+  touch(233, 360, false);
+  CHECK(actions.empty());
+
+  tap(233, 360);
+  CHECK((actions == std::vector<CameraAction>{{true, osmo_token}}));
+  CHECK(has_label("STARTING"));
+  tap(233, 360);
+  CHECK(actions.size() == 1);
+
+  camera.phase = MOTO_CAMERA_RECORDING;
+  camera.elapsed_seconds = 93;
+  moto_nav_ui_set_camera_state(&camera);
+  CHECK(capture().hash != ready.hash);
+  CHECK(has_label("RECORDING"));
+  CHECK(has_label("01:33"));
+  tap(233, 360);
+  CHECK(actions.size() == 2);
+  if (actions.size() == 2) CHECK(actions[1] == CameraAction(false, osmo_token));
+  CHECK(has_label("STOPPING"));
+
+  constexpr uint32_t insta_token = 539U;
+  camera = {"Insta360 X5", MOTO_CAMERA_STATUS_UNKNOWN, -1, UINT32_MAX, insta_token};
+  moto_nav_ui_set_camera_state(&camera);
+  pump();
+  CHECK(has_label("STATUS UNKNOWN"));
+  CHECK(has_label("CAMERA  --%"));
+  tap(159, 360);
+  moto_nav_ui_set_camera_state(&camera);
+  pump();
+  tap(307, 360);
+  const std::vector<CameraAction> expected{
+      {true, osmo_token}, {false, osmo_token},
+      {true, insta_token}, {false, insta_token},
+  };
+  CHECK(actions == expected);
+
+  camera.phase = MOTO_CAMERA_IDLE_FROM_COMMAND;
+  moto_nav_ui_set_camera_state(&camera);
+  CHECK(has_label("LAST: STOPPED"));
+  camera.phase = MOTO_CAMERA_RECORDING_FROM_COMMAND;
+  camera.elapsed_seconds = 7;
+  moto_nav_ui_set_camera_state(&camera);
+  CHECK(has_label("LAST: STARTED"));
+  CHECK(has_label("00:07"));
+  pump(1'410);
+  CHECK(has_label("DISCONNECTED"));
+  tap(159, 360);
+  CHECK(actions == expected);
+  moto_nav_ui_set_camera_state(nullptr);
+  CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_NAVIGATION);
+  moto_nav_ui_set_camera_command_callback(nullptr, nullptr);
+  lv_indev_delete(input);
+  moto_nav_ui_set_music_page_enabled(1);
+  moto_nav_ui_set_page_order(1U | (2U << 2U) | (3U << 4U));
+}
+
+void test_map_touch_and_battery() {
+  auto state = base_state();
+  fill_route(state, 12);
+  fill_streets(state);
+  moto_nav_ui_set_state(&state);
+  moto_nav_ui_set_reduce_motion(1);
+  pump(260);
+  auto* input = lv_indev_create();
+  lv_indev_set_type(input, LV_INDEV_TYPE_POINTER);
+  lv_indev_set_read_cb(input, read_test_touch);
+  lv_indev_set_mode(input, LV_INDEV_MODE_EVENT);
+  auto touch = [input](int x, int y, bool down) {
+    touch_sample.point = {x, y};
+    touch_sample.state = down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    lv_indev_read(input);
+  };
+  auto tap = [&](int x, int y) { touch(x, y, true); touch(x, y, false); };
+  tap(230, 225); // Wake page dots before comparing frames.
+  const auto original = capture().bytes;
+  auto map_changed = [&]() {
+    const auto frame = capture();
+    const int first = 80 * kWidth * 2, last = 270 * kWidth * 2;
+    return !std::equal(original.begin() + first, original.begin() + last,
+                       frame.bytes.begin() + first);
+  };
+  touch(230, 225, true);
+  touch(265, 235, true);
+  touch(265, 235, false);
+  CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_NAVIGATION);
+  CHECK(map_changed());
+  auto recenter = [&]() {
+    tap(220, 200);
+    lv_tick_inc(120);
+    tap(236, 196);
+  };
+  recenter();
+  CHECK(capture().bytes == original);
+  auto held_stroke = [&](int x, int y, int dx, int dy) {
+    touch(x, y, true);
+    pump(80);
+    touch(x, y, true);
+    touch(x + dx, y + dy, true);
+    touch(x + dx, y + dy, false);
+  };
+  held_stroke(226, 225, 0, -65);
+  CHECK(map_changed());
+  held_stroke(226, 160, 0, 65);
+  CHECK(capture().bytes == original);
+  held_stroke(230, 225, 65, 0);
+  CHECK(map_changed());
+  recenter();
+  CHECK(capture().bytes == original);
+
+  // Slow horizontal drags keep the navigation page, even after crossing the
+  // same distance that would have turned the page with a quick swipe.
+  touch(160, 210, true);
+  for(int i = 1; i <= 8; ++i) {
+    lv_tick_inc(90);
+    touch(160 + i * 18, 210, true);
+  }
+  touch(304, 210, false);
+  CHECK(moto_nav_ui_get_page() == MOTO_UI_PAGE_NAVIGATION);
+  CHECK(map_changed());
+  recenter();
+  CHECK(capture().bytes == original);
+  lv_indev_delete(input);
+  moto_nav_ui_set_battery(72, false);
+  auto battery = capture();
+  CHECK(battery.bytes != original);
+  moto_nav_ui_set_battery(72, true);
+  CHECK(capture().bytes != battery.bytes);
+  moto_nav_ui_set_battery(-1, false);
+  CHECK(capture().bytes != battery.bytes);
+}
+
+void test_browse_loading_and_follow_camera() {
+  auto state = base_state();
+  fill_route(state, 12);
+  fill_streets(state);
+  state.map_projection = {36'650'000, 117'000'000, 0.57F, 0.8F, 0, 1};
+  state.maneuver = MOTO_MANEUVER_STRAIGHT;
+  state.speed_kph = 0;
+  state.moving_fix = false;
+  moto_nav_ui_set_state(&state);
+  moto_nav_ui_set_reduce_motion(1);
+  pump(260);
+  struct Focus {
+    int requests = 0, clears = 0;
+    int32_t latitude = 0, longitude = 0;
+  } focus;
+  moto_nav_ui_set_map_focus_callback([](bool browsing, int32_t lat, int32_t lon, void *ctx) {
+    auto &log = *static_cast<Focus *>(ctx);
+    if(browsing) {
+      ++log.requests;
+      log.latitude = lat;
+      log.longitude = lon;
+    } else ++log.clears;
+    return true;
+  }, &focus);
+  auto *input = lv_indev_create();
+  lv_indev_set_type(input, LV_INDEV_TYPE_POINTER);
+  lv_indev_set_read_cb(input, read_test_touch);
+  lv_indev_set_mode(input, LV_INDEV_MODE_EVENT);
+  auto touch = [input](int y, bool down) {
+    touch_sample.point = {233, y};
+    touch_sample.state = down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    lv_indev_read(input);
+  };
+  auto map_pixels = [] {
+    pump(10);
+    return std::vector<std::uint8_t>(shadow_frame.begin() + kWidth * 80 * 2,
+                                     shadow_frame.begin() + kWidth * 280 * 2);
+  };
+  pump(1200); // Compare the unobstructed map after the controls have faded.
+  const auto home = map_pixels();
+  for(int i = 0; i < 5; ++i) {
+    touch(95, true); touch(260, true); touch(260, false);
+    pump(135);
+  }
+  CHECK(map_pixels() != home);
+  CHECK(focus.requests >= 3);
+  const float north_m = (focus.latitude - state.map_projection.latitude_e6) * 0.111195F;
+  CHECK(north_m > 1150.0F && north_m < 1210.0F);
+  CHECK(focus.longitude == state.map_projection.longitude_e6);
+  pump(1200);
+  CHECK(map_pixels() != home);
+  pump(380);
+  CHECK(map_pixels() == home);
+  CHECK(focus.clears == 1);
+
+  touch(120, true); touch(275, true); touch(275, false);
+  pump(135);
+  CHECK(map_pixels() != home);
+  state.moving_fix = true;
+  state.speed_kph = 10;
+  moto_nav_ui_set_state(&state);
+  pump(200);
+  CHECK(map_pixels() != home);
+  pump(200);
+  CHECK(map_pixels() == home);
+  CHECK(focus.clears == 2);
+  // At speed the camera shows more upcoming road. Approaching a turn zooms
+  // back in. Physical projection plus map layer and marker move together.
+  state.speed_kph = 85;
+  moto_nav_ui_set_state(&state);
+  const auto cruise = map_pixels();
+  CHECK(cruise != home);
+  state.maneuver = MOTO_MANEUVER_LEFT;
+  state.distance_to_maneuver_m = 65;
+  moto_nav_ui_set_state(&state);
+  CHECK(map_pixels() != cruise);
+  CHECK(moto::ui::follow_view(state).scale > 1);
+  state.maneuver = MOTO_MANEUVER_STRAIGHT;
+  state.traffic = MOTO_TRAFFIC_CLEAR;
+  const float open_road = moto::ui::follow_view(state).scale;
+  state.traffic = MOTO_TRAFFIC_CONGESTED;
+  CHECK(moto::ui::follow_view(state).scale > open_road);
+  // South-up displayed orientation + a 90-degree manual rotation at 2x.
+  state.map_projection.cos_heading = -1;
+  std::int32_t lat, lon;
+  CHECK(moto::ui::browse_point(state.map_projection, 0, 114, 0, 2, lat, lon));
+  CHECK(lat == state.map_projection.latitude_e6);
+  CHECK(lon < state.map_projection.longitude_e6 - 1100);
+  moto_nav_ui_set_map_focus_callback(nullptr, nullptr);
+  lv_indev_delete(input);
 }
 
 void test_diagonal_map_pixels_are_independent_of_partial_buffer_height() {
@@ -526,11 +888,15 @@ int main(int argc, char **argv) {
   test_music_page_state_and_fallback();
   test_phone_lifecycle_renders_deterministically();
   test_demo_mode_visual_contract();
+  test_camera_preference_and_recording_indicator();
   test_capacity_payloads_render_stably();
   test_motion_frames_interpolate_then_settle_without_residue();
   test_map_extends_under_the_hud_and_fills_concave_buildings();
   test_hidden_display_page_falls_back_to_navigation();
   test_display_swipes_follow_visible_page_order();
+  test_camera_page_controls_and_swipe();
+  test_map_touch_and_battery();
+  test_browse_loading_and_follow_camera();
   test_diagonal_map_pixels_are_independent_of_partial_buffer_height();
 
   // Terminal screens run last: they tear the full UI down.
@@ -547,6 +913,14 @@ int main(int argc, char **argv) {
   pump(260);
   CHECK(power_off.hash == capture().hash);
   CHECK(power_off.hash != settled_boot.hash);
+
+  moto_nav_ui_show_charge_screen();
+  moto_nav_ui_update_charge_screen(73, true, true);
+  const auto charging = capture().hash;
+  moto_nav_ui_update_charge_screen(100, false, true);
+  CHECK(charging != capture().hash);
+  moto_nav_ui_update_charge_screen(73, true, true);
+  CHECK(charging == capture().hash);
 
   if (failures != 0) {
     std::cerr << failures << " nav_ui render checks failed\n";

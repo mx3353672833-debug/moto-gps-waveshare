@@ -5,15 +5,21 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace {
 
 std::recursive_mutex board_mutex;
 std::mutex probe_mutex;
+moto_map_focus_callback_t focus_callback = nullptr;
+void* focus_context = nullptr;
 moto_page_change_callback_t page_callback = nullptr;
 void* page_callback_context = nullptr;
 moto_music_command_callback_t music_callback = nullptr;
 void* music_callback_context = nullptr;
+moto_camera_command_callback_t camera_callback = nullptr;
+void* camera_callback_context = nullptr;
+moto::test::CameraPageProbe camera_page;
 moto_demo_change_callback_t demo_callback = nullptr;
 void* demo_callback_context = nullptr;
 int apply_count = 0;
@@ -33,7 +39,9 @@ moto_maneuver_t last_maneuver = MOTO_MANEUVER_STRAIGHT;
 uint32_t last_distance_to_maneuver_m = 0;
 moto_ui_phone_connection_t last_phone_connection = MOTO_UI_PHONE_OFFLINE;
 bool music_page_enabled = false;
-uint8_t display_page_order = 57;
+uint16_t display_page_order = 57;
+uint8_t display_brightness = 100;
+std::vector<uint8_t> display_artwork;
 bool media_connected = false;
 bool media_playing = false;
 bool media_like_available = false;
@@ -126,6 +134,23 @@ extern "C" void moto_nav_ui_set_music_state(const moto_music_state_t* state) {
   media_title = state->track_title == nullptr ? "" : state->track_title;
   media_artist = state->artist_name == nullptr ? "" : state->artist_name;
 }
+extern "C" esp_err_t board_port_set_brightness(uint8_t percent) {
+  const std::lock_guard<std::mutex> lock(probe_mutex);
+  display_brightness = percent;
+  return ESP_OK;
+}
+
+extern "C" void moto_nav_ui_set_artwork(const uint8_t *pixels) {
+  const std::lock_guard<std::mutex> lock(probe_mutex);
+  display_artwork.clear();
+  if (pixels) display_artwork.assign(pixels, pixels + MOTO_ARTWORK_SIDE * MOTO_ARTWORK_SIDE * 2);
+}
+
+extern "C" void moto_nav_ui_set_display_order(uint16_t order) {
+  const std::lock_guard<std::mutex> lock(probe_mutex);
+  display_page_order = order;
+}
+
 extern "C" void moto_nav_ui_set_page_order(uint8_t packed_order) {
   const std::lock_guard<std::mutex> lock(probe_mutex);
   display_page_order = packed_order;
@@ -144,9 +169,31 @@ extern "C" void moto_nav_ui_set_music_command_callback(
   music_callback_context = context;
 }
 
+extern "C" void moto_nav_ui_set_camera_state(const moto_camera_state_t* state) {
+  const std::lock_guard<std::mutex> lock(probe_mutex);
+  camera_page = {};
+  if (state != nullptr) {
+    camera_page = {true, state->name == nullptr ? "" : state->name, state->phase,
+                   state->battery_percent, state->elapsed_seconds, state->token};
+  }
+}
+
+extern "C" void moto_nav_ui_set_camera_command_callback(
+    moto_camera_command_callback_t callback, void* context) {
+  const std::lock_guard<std::mutex> lock(probe_mutex);
+  camera_callback = callback;
+  camera_callback_context = context;
+}
+
 extern "C" void moto_nav_ui_set_demo_active(uint8_t enabled) {
   const std::lock_guard<std::mutex> lock(probe_mutex);
   last_demo_active = enabled;
+}
+
+extern "C" void moto_nav_ui_set_map_focus_callback(moto_map_focus_callback_t callback, void* context) {
+  const std::lock_guard<std::mutex> lock(probe_mutex);
+  focus_callback = callback;
+  focus_context = context;
 }
 
 extern "C" void moto_nav_ui_set_demo_change_callback(
@@ -185,6 +232,9 @@ void reset_phone_nav_bridge_probe() {
   media_source.clear();
   media_title.clear();
   media_artist.clear();
+  camera_page = {};
+  camera_callback = nullptr;
+  camera_callback_context = nullptr;
 }
 
 void emit_page_change(moto_ui_page_t page) {
@@ -204,6 +254,11 @@ void emit_page_change(moto_ui_page_t page) {
   callback(page, context);
 }
 
+bool emit_map_focus(bool browsing) {
+  const std::lock_guard<std::recursive_mutex> lock(board_mutex);
+  return focus_callback && focus_callback(browsing, 36000000, 117000000, focus_context);
+}
+
 void emit_music_command(moto_music_command_t command) {
   moto_music_command_callback_t callback = nullptr;
   void* context = nullptr;
@@ -215,6 +270,23 @@ void emit_music_command(moto_music_command_t command) {
   if (callback == nullptr) return;
   const std::lock_guard<std::recursive_mutex> lock(board_mutex);
   callback(command, context);
+}
+
+bool emit_camera_command(bool record, uint32_t token) {
+  moto_camera_command_callback_t callback;
+  void* context;
+  {
+    const std::lock_guard<std::mutex> lock(probe_mutex);
+    callback = camera_callback;
+    context = camera_callback_context;
+  }
+  const std::lock_guard<std::recursive_mutex> lock(board_mutex);
+  return callback != nullptr && callback(record, token, context);
+}
+
+CameraPageProbe phone_nav_bridge_camera_page() {
+  const std::lock_guard<std::mutex> lock(probe_mutex);
+  return camera_page;
 }
 
 void emit_demo_change(bool enabled) {
@@ -295,7 +367,17 @@ moto_ui_phone_connection_t phone_nav_bridge_last_phone_connection() {
   return last_phone_connection;
 }
 
-uint8_t phone_nav_bridge_display_page_order() {
+uint8_t phone_nav_bridge_brightness() {
+  const std::lock_guard<std::mutex> lock(probe_mutex);
+  return display_brightness;
+}
+
+std::vector<uint8_t> phone_nav_bridge_artwork() {
+  const std::lock_guard<std::mutex> lock(probe_mutex);
+  return display_artwork;
+}
+
+uint16_t phone_nav_bridge_display_page_order() {
   const std::lock_guard<std::mutex> lock(probe_mutex);
   return display_page_order;
 }

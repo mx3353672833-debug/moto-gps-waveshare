@@ -35,7 +35,7 @@ Use your own lawful account, key and quota, and check the service agreements and
 This repository does not include AMap API raw response caches, map tiles, Apple Music files or copies of proprietary SDKs.
 `backend/fixtures` are automated test samples, not service data that can be used for navigation.
 
-MOTO GPS is an independently developed project and does not represent an official product, certification or endorsement by Waveshare, Garmin, Apple or AMap.
+Glimpse is an independently developed project and does not represent an official product, certification or endorsement by Waveshare, Garmin, Apple or AMap.
 
 ## Hardware and technical proposal reference material
 
@@ -44,3 +44,7 @@ MOTO GPS is an independently developed project and does not represent an officia
 The material of Waveshare, Quectel, Huaxia, connector and other component manufacturers, as well as reference figures carrying the original publisher's mark,
 keeps its copyright and conditions of use with each original publisher. The repository provides this material to help understand the design basis; the root licence does not relicense this material.
 Third-party symbols, footprints and their derivatives keep their original notices; the remaining original project circuits, mechanical scripts and design documents follow the project licence.
+
+## Camera product photographs
+
+The camera picker uses product photographs from the [DJI store](https://us.store.dji.com/products/osmo-action-4) for the three-quarter view of Osmo Action 4 and the [Insta360 store](https://store.insta360.com/product/x4) for the front and rear views of X4. Glimpse crops and arranges these images to help identify the camera. The photographs and product trademarks belong to their respective owners.

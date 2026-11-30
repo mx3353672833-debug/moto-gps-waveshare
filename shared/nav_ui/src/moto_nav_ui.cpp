@@ -1,4 +1,5 @@
 #include "moto_nav_ui.h"
+#include "map_camera.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -8,6 +9,7 @@
 #include <type_traits>
 
 #include "lvgl.h"
+#include "src/misc/cache/instance/lv_image_cache.h"
 
 LV_FONT_DECLARE(moto_font_nav_16);
 
@@ -37,6 +39,7 @@ constexpr int kCompassTickCount = 24;
 constexpr int kSpeedTickCount = 18;
 constexpr int kDesignWidth = 360;
 constexpr std::uint32_t kPageDotsVisibleMs = 5'000;
+constexpr std::uint32_t kCameraStatusLifetimeMs = 7'000;
 // Keep LVGL, the UI interpolation timer and IMU presentation on the same
 // 40 Hz cadence. The previous 40/33 ms mismatch periodically produced a
 // 66 ms visual gap even when both tasks were otherwise keeping up.
@@ -76,6 +79,8 @@ struct MapPolyline {
     std::uint16_t triangle_index_count = 0;
 };
 
+enum class MapGesture { Pending, Pan, Hold, Zoom, Rotate };
+
 struct Ui {
     lv_obj_t *screen = nullptr;
     lv_obj_t *pages[MOTO_UI_PAGE_COUNT]{};
@@ -83,8 +88,39 @@ struct Ui {
     lv_timer_t *page_dots_timer = nullptr;
     moto_ui_page_t page = MOTO_UI_PAGE_NAVIGATION;
     bool page_dots_visible = true;
-    std::uint8_t page_order = kDefaultPageOrder;
+    std::uint16_t page_order = kDefaultPageOrder;
+    bool explicit_page_order = false;
 
+    lv_obj_t *battery = nullptr;
+    lv_obj_t *charge_value = nullptr;
+    lv_obj_t *charge_status = nullptr;
+    lv_obj_t *charge_icon = nullptr;
+    lv_point_t touch_start{}, touch_last{};
+    lv_point_t page_swipe_start{};
+    bool page_swipe_active = false;
+    bool page_swiped = false;
+    bool map_owns_touch = false;
+    MapGesture map_gesture = MapGesture::Pending;
+    std::uint32_t touch_started_ms = 0;
+    std::uint32_t map_activity_ms = 0;
+    std::uint32_t last_tap_ms = 0;
+    lv_point_t last_tap{};
+    bool tap_pending = false;
+    bool touch_left_tap_zone = false;
+    moto_ui_map_projection_t map_projection{};
+    float map_follow_scale = 1;
+    int map_ahead_y = 0;
+    moto::ui::FollowView follow_target{};
+    bool moving_fix = false;
+    moto_map_focus_callback_t focus_callback = nullptr;
+    void* focus_context = nullptr;
+    bool phone_browsing = false;
+    std::int32_t last_focus_latitude = 0, last_focus_longitude = 0;
+    std::uint32_t focus_attempt_at = 0;
+    int map_pan_x = 0, map_pan_y = 0;
+    int map_angle = 0;  // Tenths of a degree, like LVGL transforms.
+    float map_zoom_step = 0;
+    float map_cos = 1, map_sin = 0;  // Scaled rotation.
     lv_obj_t *nav_map = nullptr;
     lv_obj_t *nav_buildings[MOTO_UI_BUILDING_FOOTPRINT_CAPACITY]{};
     MapPolyline nav_building_lines[MOTO_UI_BUILDING_FOOTPRINT_CAPACITY]{};
@@ -145,7 +181,6 @@ struct Ui {
     lv_obj_t *nav_lifecycle_symbol = nullptr;
     lv_obj_t *nav_lifecycle_title = nullptr;
     lv_obj_t *nav_lifecycle_subtitle = nullptr;
-    lv_obj_t *nav_lifecycle_kicker = nullptr;
     lv_timer_t *nav_lifecycle_timer = nullptr;
     lv_timer_t *nav_success_timer = nullptr;
     moto_ui_phone_connection_t phone_connection = MOTO_UI_PHONE_OFFLINE;
@@ -168,16 +203,32 @@ struct Ui {
     lv_point_precise_t compass_tick_points[kCompassTickCount][2]{};
     lv_obj_t *compass_letters[4]{};
 
+    lv_obj_t *recording_dot = nullptr;
+    lv_obj_t *music_artwork = nullptr;
+    lv_image_dsc_t artwork_desc{};
+    alignas(4) std::uint8_t artwork_pixels[MOTO_ARTWORK_SIDE * MOTO_ARTWORK_SIDE * 2]{};
     lv_obj_t *music_source = nullptr;
     lv_obj_t *music_title = nullptr;
     lv_obj_t *music_artist = nullptr;
-    lv_obj_t *music_disc = nullptr;
     lv_obj_t *music_buttons[4]{};
     lv_obj_t *music_button_labels[4]{};
     moto_music_state_t music{};
     char music_source_text[32]{};
     char music_title_text[64]{};
     char music_artist_text[48]{};
+
+    lv_obj_t *camera_name = nullptr;
+    lv_obj_t *camera_status = nullptr;
+    lv_obj_t *camera_time = nullptr;
+    lv_obj_t *camera_battery = nullptr;
+    lv_obj_t *camera_buttons[2]{};
+    lv_timer_t *camera_timer = nullptr;
+    char camera_name_text[32]{};
+    moto_camera_state_t camera{};
+    std::uint32_t camera_received_ms = 0;
+    bool camera_page_enabled = false;
+    moto_camera_command_callback_t camera_callback = nullptr;
+    void *camera_callback_context = nullptr;
 
     moto_music_command_callback_t music_callback = nullptr;
     void *music_callback_context = nullptr;
@@ -202,6 +253,9 @@ void reset_ui_state() {
     ui.page = MOTO_UI_PAGE_NAVIGATION;
     ui.page_dots_visible = true;
     ui.page_order = kDefaultPageOrder;
+    ui.map_cos = 1;
+    ui.map_follow_scale = 1;
+    ui.follow_target.scale = 1;
     ui.nav_maneuver_type = MOTO_MANEUVER_STRAIGHT;
     ui.phone_connection = MOTO_UI_PHONE_OFFLINE;
     ui.lifecycle_visual = LifecycleVisual::Hidden;
@@ -287,14 +341,16 @@ int visible_pages(moto_ui_page_t (&pages)[MOTO_UI_PAGE_COUNT]) {
     pages[0] = MOTO_UI_PAGE_NAVIGATION;
     int count = 1;
     unsigned seen = 0U;
-    for(unsigned shift = 0; shift <= 4; shift += 2) {
-        const auto page = static_cast<moto_ui_page_t>((ui.page_order >> shift) & 3U);
+    const unsigned bits = ui.explicit_page_order ? 3U : 2U;
+    for(unsigned i = 0; i < (ui.explicit_page_order ? 4U : 3U); ++i) {
+        const auto page = static_cast<moto_ui_page_t>((ui.page_order >> (bits * i)) & ((1U << bits) - 1U));
         if(page == MOTO_UI_PAGE_NAVIGATION) break;
-        if((seen & (1U << page)) != 0U ||
-           (page == MOTO_UI_PAGE_MUSIC && !ui.music_page_enabled)) continue;
+        if(page >= MOTO_UI_PAGE_COUNT || (seen & (1U << page)) != 0U ||
+           (!ui.explicit_page_order && page == MOTO_UI_PAGE_MUSIC && !ui.music_page_enabled)) continue;
         seen |= 1U << page;
         pages[count++] = page;
     }
+    if(!ui.explicit_page_order && ui.camera_page_enabled) pages[count++] = MOTO_UI_PAGE_CAMERA;
     return count;
 }
 
@@ -338,25 +394,20 @@ void reveal_page_dots() {
     }
 }
 
-void interaction_event(lv_event_t *) {
-    reveal_page_dots();
-}
-
-void install_interaction_wake(lv_obj_t *object) {
-    if(object == nullptr) return;
-    lv_obj_add_event_cb(object, interaction_event, LV_EVENT_PRESSED, nullptr);
-    const std::uint32_t child_count = lv_obj_get_child_count(object);
-    for(std::uint32_t index = 0; index < child_count; ++index) {
-        install_interaction_wake(lv_obj_get_child(object,
-                                                  static_cast<int32_t>(index)));
-    }
-}
-
 void show_page(moto_ui_page_t page, bool reveal_on_same_page = false) {
     if(page < MOTO_UI_PAGE_NAVIGATION || page >= MOTO_UI_PAGE_COUNT) return;
     if(!page_visible(page)) page = MOTO_UI_PAGE_NAVIGATION;
     const bool changed = page != ui.page;
     ui.page = page;
+    if(changed) {
+        ui.map_owns_touch = false;
+        ui.tap_pending = false;
+        if(ui.battery) {
+            const bool battery_at_top = page == MOTO_UI_PAGE_MUSIC || page == MOTO_UI_PAGE_CAMERA;
+            lv_obj_align(ui.battery, battery_at_top ? LV_ALIGN_TOP_MID : LV_ALIGN_BOTTOM_MID,
+                         0, battery_at_top ? px(12) : px(-28));
+        }
+    }
     for(int i = 0; i < MOTO_UI_PAGE_COUNT; ++i) {
         if(i == static_cast<int>(page)) {
             lv_obj_remove_flag(ui.pages[i], LV_OBJ_FLAG_HIDDEN);
@@ -370,27 +421,56 @@ void show_page(moto_ui_page_t page, bool reveal_on_same_page = false) {
     if(changed || reveal_on_same_page) reveal_page_dots();
 }
 
-void gesture_event(lv_event_t *) {
-    lv_indev_t *indev = lv_indev_active();
-    if(indev == nullptr) return;
-    const lv_dir_t direction = lv_indev_get_gesture_dir(indev);
-    if(direction != LV_DIR_LEFT && direction != LV_DIR_RIGHT) return;
+void step_page(bool next, lv_indev_t *indev) {
     moto_ui_page_t pages[MOTO_UI_PAGE_COUNT];
     const int count = visible_pages(pages);
     const int current = static_cast<int>(std::find(pages, pages + count, ui.page) - pages);
-    const int next = current + (direction == LV_DIR_LEFT ? 1 : -1);
-    if(next < 0 || next >= count) {
-        reveal_page_dots();
-        return;
-    }
-    const auto requested = pages[next];
-    if(ui.page_callback != nullptr) {
-        ui.page_callback(requested, ui.page_callback_context);
-    } else {
+    const auto requested = pages[(current + (next ? 1 : count - 1)) % count];
+    if(requested != ui.page) {
         show_page(requested, true);
+        if(ui.page_callback) ui.page_callback(requested, ui.page_callback_context);
     }
     reveal_page_dots();
-    lv_indev_wait_release(indev);
+    if(lv_indev_get_state(indev) == LV_INDEV_STATE_PRESSED) lv_indev_wait_release(indev);
+}
+
+void page_touch_event(lv_event_t *event) {
+    auto *target = lv_event_get_target_obj(event);
+    if(target != lv_event_get_current_target_obj(event)) return;
+    auto *indev = lv_indev_active();
+    if(!indev) return;
+    const auto code = lv_event_get_code(event);
+    lv_point_t point;
+    lv_indev_get_point(indev, &point);
+    if(code == LV_EVENT_PRESSED) {
+        reveal_page_dots();
+        ui.page_swiped = false;
+        const bool map_target = target == ui.nav_map;
+        ui.page_swipe_active = !(ui.page == MOTO_UI_PAGE_NAVIGATION &&
+                                ui.nav_route_point_count >= 2 && map_target);
+        ui.page_swipe_start = point;
+    } else if(ui.page_swipe_active) {
+        const int dx = point.x - ui.page_swipe_start.x;
+        const int dy = point.y - ui.page_swipe_start.y;
+        // Real controllers can repeat the same coordinate between new samples.
+        // Count total displacement rather than consecutive high-velocity samples.
+        if(code != LV_EVENT_PRESS_LOST && std::abs(dx) >= px(50) &&
+           std::abs(dx) * 10 >= std::abs(dy) * 14) {
+            ui.page_swiped = true;
+            ui.page_swipe_active = false;
+            step_page(dx < 0, indev);
+        } else if(code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+            ui.page_swipe_active = false;
+        }
+    }
+}
+
+void install_page_touch(lv_obj_t *object) {
+    for(auto code : {LV_EVENT_PRESSED, LV_EVENT_PRESSING, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST})
+        lv_obj_add_event_cb(object, page_touch_event, code, nullptr);
+    const std::uint32_t count = lv_obj_get_child_count(object);
+    for(std::uint32_t i = 0; i < count; ++i)
+        install_page_touch(lv_obj_get_child(object, static_cast<int32_t>(i)));
 }
 
 void draw_map_line(lv_layer_t *layer, const lv_draw_line_dsc_t &line) {
@@ -508,14 +588,21 @@ void set_map_polyline_points(lv_obj_t *object, const lv_point_precise_t *points,
     lv_obj_invalidate(object);
 }
 
+lv_point_precise_t map_point(float x, float y) {
+    const float dx = x - px(180), dy = y - px(196);
+    return {
+        static_cast<lv_value_precise_t>(std::lround(px(180) + ui.map_pan_x +
+                                         dx * ui.map_cos - dy * ui.map_sin)),
+        static_cast<lv_value_precise_t>(std::lround(px(196) + ui.map_pan_y + ui.map_ahead_y +
+                                         dx * ui.map_sin + dy * ui.map_cos))
+    };
+}
+
 bool apply_route_geometry_frame(bool rebind_lines = true) {
     if(ui.nav_route_point_count < 2) return false;
     bool pixels_changed = false;
     for(std::uint8_t i = 0; i < ui.nav_route_point_count; ++i) {
-        const auto x = static_cast<lv_value_precise_t>(
-            std::lround(ui.nav_route_x[i]));
-        const auto y = static_cast<lv_value_precise_t>(
-            std::lround(ui.nav_route_y[i]));
+        const auto [x, y] = map_point(ui.nav_route_x[i], ui.nav_route_y[i]);
         pixels_changed = pixels_changed || ui.nav_route_points[i].x != x ||
                          ui.nav_route_points[i].y != y;
         ui.nav_route_points[i] = {x, y};
@@ -535,10 +622,7 @@ bool apply_road_geometry_frame(bool rebind_lines = true) {
     }
     bool pixels_changed = false;
     for(std::uint8_t i = 0; i < ui.nav_road_point_count; ++i) {
-        const auto x = static_cast<lv_value_precise_t>(
-            std::lround(ui.nav_road_x[i]));
-        const auto y = static_cast<lv_value_precise_t>(
-            std::lround(ui.nav_road_y[i]));
+        const auto [x, y] = map_point(ui.nav_road_x[i], ui.nav_road_y[i]);
         pixels_changed = pixels_changed || ui.nav_road_points[i].x != x ||
                          ui.nav_road_points[i].y != y;
         ui.nav_road_points[i] = {x, y};
@@ -622,10 +706,7 @@ bool apply_building_geometry_frame(bool rebind_lines = true) {
         for(std::uint8_t point_index = 0; point_index < span.point_count;
             ++point_index) {
             const std::size_t source = span.first_point_index + point_index;
-            const auto x = static_cast<lv_value_precise_t>(
-                std::lround(ui.nav_building_x[source]));
-            const auto y = static_cast<lv_value_precise_t>(
-                std::lround(ui.nav_building_y[source]));
+            const auto [x, y] = map_point(ui.nav_building_x[source], ui.nav_building_y[source]);
             pixels_changed = pixels_changed ||
                 ui.nav_building_points[packed_index].x != x ||
                 ui.nav_building_points[packed_index].y != y;
@@ -652,7 +733,195 @@ bool apply_building_geometry_frame(bool rebind_lines = true) {
     return pixels_changed || rebind_lines;
 }
 
+void apply_map_view() {
+    const float zoom = ui.map_follow_scale * std::exp2(ui.map_zoom_step * 0.5F);
+    const float angle = ui.map_angle * static_cast<float>(kPi / 1800.0);
+    ui.map_cos = zoom * std::cos(angle);
+    ui.map_sin = zoom * std::sin(angle);
+    apply_building_geometry_frame(false);
+    apply_road_geometry_frame(false);
+    apply_route_geometry_frame(false);
+    lv_obj_set_pos(ui.nav_marker, px(163) + ui.map_pan_x, px(177) + ui.map_pan_y + ui.map_ahead_y);
+    lv_obj_set_style_transform_rotation(ui.nav_marker, ui.map_angle, 0);
+    lv_obj_invalidate(ui.nav_map);
+}
+
+void reset_map_view() {
+    ui.map_pan_x = ui.map_pan_y = ui.map_angle = ui.map_zoom_step = 0;
+    apply_map_view();
+}
+
+void constrain_map_pan(float zoom) {
+    // Leave room to request roads outside the current scene. The limit is a
+    // geographic radius, so zooming in does not shrink the browsable area.
+    const float ppm = ui.map_projection.pixels_per_meter > 0
+                        ? ui.map_projection.pixels_per_meter : 0.57F;
+    const float radius = 1200.0F * ppm * zoom;
+    const float distance = std::hypot(static_cast<float>(ui.map_pan_x),
+                                      static_cast<float>(ui.map_pan_y));
+    if(distance > radius) {
+        ui.map_pan_x = std::lround(ui.map_pan_x * radius / distance);
+        ui.map_pan_y = std::lround(ui.map_pan_y * radius / distance);
+    }
+}
+
+void change_map_transform(float steps, int rotation) {
+    const float new_steps = std::clamp(ui.map_zoom_step + steps, -4.0F, 4.0F);
+    const float ratio = std::exp2((new_steps - ui.map_zoom_step) * 0.5F);
+    const float angle = rotation * static_cast<float>(kPi / 1800.0);
+    const float c = ratio * std::cos(angle), s = ratio * std::sin(angle);
+    const int x = ui.map_pan_x, y = ui.map_pan_y;
+    ui.map_pan_x = std::lround(c * x - s * y);
+    ui.map_pan_y = std::lround(s * x + c * y);
+    ui.map_zoom_step = new_steps;
+    ui.map_angle = (ui.map_angle + rotation) % 3600;
+    constrain_map_pan(ui.map_follow_scale * std::exp2(new_steps * 0.5F));
+    apply_map_view();
+}
+
+void map_tap(lv_point_t point) {
+    if(ui.tap_pending && lv_tick_elaps(ui.last_tap_ms) <= 460 &&
+              std::abs(point.x - ui.last_tap.x) <= px(40) &&
+              std::abs(point.y - ui.last_tap.y) <= px(40)) {
+        reset_map_view();
+    } else {
+        ui.last_tap = point;
+        ui.last_tap_ms = lv_tick_get();
+        ui.tap_pending = true;
+        return;
+    }
+    ui.tap_pending = false;
+}
+
+void map_touch_event(lv_event_t *event) {
+    const auto code = lv_event_get_code(event);
+    auto *indev = lv_indev_active();
+    if(code == LV_EVENT_PRESS_LOST || !indev || ui.nav_route_point_count < 2) {
+        ui.map_owns_touch = false;
+        ui.tap_pending = false;
+        return;
+    }
+    lv_point_t point;
+    lv_indev_get_point(indev, &point);
+    if(code == LV_EVENT_PRESSED) {
+        ui.map_owns_touch = true;
+        ui.touch_started_ms = ui.map_activity_ms = lv_tick_get();
+        ui.map_gesture = MapGesture::Pending;
+        ui.touch_left_tap_zone = false;
+        ui.touch_start = ui.touch_last = point;
+        return;
+    }
+    if(!ui.map_owns_touch) return;
+    const bool released = code == LV_EVENT_RELEASED;
+    const int dx = point.x - ui.touch_start.x, dy = point.y - ui.touch_start.y;
+    const int ax = std::abs(dx), ay = std::abs(dy);
+    const int delta_x = point.x - ui.touch_last.x, delta_y = point.y - ui.touch_last.y;
+    const auto elapsed = lv_tick_elaps(ui.touch_started_ms);
+    ui.map_activity_ms = lv_tick_get();
+    if(ui.map_gesture == MapGesture::Pending) {
+        // Defer a horizontal drag briefly so a glove swipe can commit the page
+        // without first shifting the map. The lower HUD also accepts slow swipes.
+        const bool horizontal = ax > ay * 1.4F;
+        const bool page_swipe = horizontal && ax >= px(50) &&
+                                (elapsed <= 300 || ui.touch_start.y >= px(280));
+        if(page_swipe) {
+            ui.map_owns_touch = ui.tap_pending = false;
+            step_page(dx < 0, indev);
+            return;
+        }
+        if(ax > px(9) || ay > px(9)) ui.touch_left_tap_zone = true;
+        if(!ui.touch_left_tap_zone && elapsed >= 350 && ui.touch_start.y < px(280)) {
+            ui.map_gesture = MapGesture::Hold;
+            ui.tap_pending = false;
+            ui.touch_last = point;
+        } else if(ui.touch_left_tap_zone &&
+                  (released || !horizontal || (elapsed > 300 && ui.touch_start.y < px(280)))) {
+            ui.map_gesture = MapGesture::Pan;
+            ui.tap_pending = false;
+        }
+    }
+    if(ui.map_gesture == MapGesture::Hold && std::max(ax, ay) >= px(12))
+        ui.map_gesture = ay >= ax ? MapGesture::Zoom : MapGesture::Rotate;
+
+    if(ui.map_gesture == MapGesture::Pan) {
+        if(delta_x || delta_y) {
+            ui.map_pan_x += delta_x;
+            ui.map_pan_y += delta_y;
+            constrain_map_pan(ui.map_follow_scale * std::exp2(ui.map_zoom_step * 0.5F));
+            apply_map_view();
+        }
+        ui.touch_last = point;
+    } else if(ui.map_gesture == MapGesture::Zoom || ui.map_gesture == MapGesture::Rotate) {
+        if(ui.map_gesture == MapGesture::Zoom && delta_y)
+            change_map_transform(-static_cast<float>(delta_y) / px(50), 0);
+        if(ui.map_gesture == MapGesture::Rotate && delta_x)
+            change_map_transform(0, delta_x * 8);
+        ui.touch_last = point;
+    }
+    if(released) {
+        ui.map_owns_touch = false;
+        if(!ui.touch_left_tap_zone && ui.map_gesture == MapGesture::Pending) map_tap(point);
+    }
+}
+
+void install_map_touch(lv_obj_t *object) {
+    lv_obj_add_flag(object, LV_OBJ_FLAG_PRESS_LOCK);
+    for(auto code : {LV_EVENT_PRESSED, LV_EVENT_PRESSING, LV_EVENT_RELEASED, LV_EVENT_PRESS_LOST})
+        lv_obj_add_event_cb(object, map_touch_event, code, nullptr);
+}
+
+bool manual_map_view() {
+    return ui.map_pan_x || ui.map_pan_y || ui.map_angle || ui.map_zoom_step;
+}
+
+void update_phone_focus(bool browsing) {
+    if(!ui.focus_callback || lv_tick_elaps(ui.focus_attempt_at) < 650) return;
+    const auto& projection = ui.map_projection;
+    const float norm = ui.map_cos * ui.map_cos + ui.map_sin * ui.map_sin;
+    const float min_offset = 100.0F * projection.pixels_per_meter;
+    const float offset2 = static_cast<float>(ui.map_pan_x) * ui.map_pan_x +
+                          static_cast<float>(ui.map_pan_y) * ui.map_pan_y;
+    if(!browsing || projection.pixels_per_meter <= 0 || offset2 < min_offset * min_offset * norm) {
+        if(ui.phone_browsing) {
+            ui.focus_attempt_at = lv_tick_get();
+            if(ui.focus_callback(false, 0, 0, ui.focus_context)) ui.phone_browsing = false;
+        }
+        return;
+    }
+    std::int32_t latitude, longitude;
+    if(!moto::ui::browse_point(projection, -ui.map_pan_x, -ui.map_pan_y,
+                               ui.map_cos, ui.map_sin, latitude, longitude)) return;
+    const float dx = (static_cast<double>(longitude) - ui.last_focus_longitude) *
+                     projection.cos_latitude * 0.111195;
+    const float dy = (static_cast<double>(latitude) - ui.last_focus_latitude) * 0.111195;
+    if(ui.phone_browsing && dx * dx + dy * dy < 80.0F * 80.0F) return;
+    ui.focus_attempt_at = lv_tick_get();
+    if(ui.focus_callback(true, latitude, longitude, ui.focus_context)) {
+        ui.phone_browsing = true;
+        ui.last_focus_latitude = latitude;
+        ui.last_focus_longitude = longitude;
+    }
+}
+
+void update_follow_camera() {
+    const bool guiding = ui.page == MOTO_UI_PAGE_NAVIGATION && ui.nav_route_point_count >= 2;
+    if(manual_map_view() && (!guiding ||
+       (!ui.map_owns_touch && lv_tick_elaps(ui.map_activity_ms) >= (ui.moving_fix ? 2500U : 8000U))))
+        reset_map_view();
+    update_phone_focus(guiding && manual_map_view());
+    if(!guiding || manual_map_view() || ui.map_owns_touch) return;
+    const int target_y = std::lround(MOTO_UI_CANVAS_HEIGHT * ui.follow_target.ahead);
+    const float delta = ui.follow_target.scale - ui.map_follow_scale;
+    if(std::abs(delta) < 0.001F && target_y == ui.map_ahead_y) return;
+    if(ui.reduce_motion || std::abs(delta) < 0.01F) ui.map_follow_scale = ui.follow_target.scale;
+    else ui.map_follow_scale += delta * 0.15F;
+    if(ui.reduce_motion) ui.map_ahead_y = target_y;
+    else ui.map_ahead_y += std::clamp(target_y - ui.map_ahead_y, -2, 2);
+    apply_map_view();
+}
+
 void route_motion_tick(lv_timer_t *) {
+    update_follow_camera();
     if(ui.nav_route_target_count < 2 || ui.nav_route_point_count < 2) return;
     // 0.39 at 25 ms has approximately the same smoothing time constant as
     // the old 0.56 at 40 ms, but supplies smaller and more frequent steps.
@@ -850,8 +1119,12 @@ void update_building_geometry(const moto_ui_state_t *state) {
 }
 
 void update_route_geometry(const moto_ui_state_t *state) {
+    ui.map_projection = state->map_projection;
     const std::uint8_t count = std::min<std::uint8_t>(
         state->route_point_count, MOTO_UI_ROUTE_POINT_CAPACITY);
+    if((count < 2 || state->route_identity != ui.nav_route_identity) &&
+       (ui.map_pan_x || ui.map_pan_y || ui.map_angle || ui.map_zoom_step))
+        reset_map_view();
     if(count < 2) {
         ui.nav_route_point_count = 0;
         ui.nav_route_target_count = 0;
@@ -1115,37 +1388,41 @@ void draw_disc(lv_layer_t *layer, int x, int y, int diameter,
     lv_draw_rect(layer, &disc, &area);
 }
 
-void draw_phone_body(lv_layer_t *layer, const lv_area_t& area,
-                     lv_color_t color, lv_opa_t opacity) {
-    const lv_area_t phone = {
-        area.x1 + px(49),
-        area.y1 + px(25),
-        area.x1 + px(101),
-        area.y1 + px(121),
+void draw_pairing_devices(lv_layer_t *layer, const lv_area_t &area, bool connecting) {
+    const auto at = [&area](int x, int y) -> lv_point_precise_t {
+        return {area.x1 + px(x), area.y1 + px(y)};
     };
+
+    // The round instrument and the phone sit on the same optical axis.
+    const auto dial = at(31, 74);
+    draw_disc(layer, dial.x, dial.y, px(54), kSoft, LV_OPA_COVER);
+    draw_disc(layer, dial.x, dial.y, px(50), kGraphite, LV_OPA_COVER);
+    draw_disc(layer, dial.x, dial.y, px(43), kBlack, LV_OPA_COVER);
+    const lv_point_precise_t pointer[] = {at(23, 82), at(31, 62), at(39, 82), at(31, 78), at(23, 82)};
+    draw_segment(layer, kWhite, px(2), LV_OPA_COVER, pointer, 5);
+
     lv_draw_rect_dsc_t frame;
     lv_draw_rect_dsc_init(&frame);
-    frame.radius = px(13);
-    frame.bg_opa = LV_OPA_TRANSP;
-    frame.border_color = color;
-    frame.border_width = px(4);
-    frame.border_opa = opacity;
+    frame.radius = px(7);
+    frame.bg_color = kBlack;
+    frame.border_color = kWhite;
+    frame.border_width = px(2);
+    const lv_area_t phone = {area.x1 + px(102), area.y1 + px(40),
+                             area.x1 + px(138), area.y1 + px(107)};
     lv_draw_rect(layer, &frame, &phone);
+    const lv_point_precise_t receiver[] = {at(117, 46), at(123, 46)};
+    const lv_point_precise_t home[] = {at(115, 101), at(125, 101)};
+    draw_segment(layer, kSoft, px(2), LV_OPA_COVER, receiver, 2);
+    draw_segment(layer, kSoft, px(2), LV_OPA_COVER, home, 2);
 
-    const lv_point_precise_t receiver[] = {
-        {static_cast<lv_value_precise_t>(area.x1 + px(67)),
-         static_cast<lv_value_precise_t>(area.y1 + px(36))},
-        {static_cast<lv_value_precise_t>(area.x1 + px(83)),
-         static_cast<lv_value_precise_t>(area.y1 + px(36))},
-    };
-    const lv_point_precise_t home[] = {
-        {static_cast<lv_value_precise_t>(area.x1 + px(68)),
-         static_cast<lv_value_precise_t>(area.y1 + px(110))},
-        {static_cast<lv_value_precise_t>(area.x1 + px(82)),
-         static_cast<lv_value_precise_t>(area.y1 + px(110))},
-    };
-    draw_segment(layer, color, px(3), opacity, receiver, 2);
-    draw_segment(layer, color, px(3), opacity, home, 2);
+    for(int i = 0; i < 3; ++i) {
+        // The central discovers the peripheral. Light moves from the phone
+        // toward the dial only during the handshake; waiting stays still.
+        const auto dot = at(68 + i * 11, 74);
+        const double wave = std::cos((ui.lifecycle_phase_deg + 100 * i) * kPi / 180.0);
+        const auto opacity = static_cast<lv_opa_t>(connecting ? 158 + 85 * wave : 200);
+        draw_disc(layer, dot.x, dot.y, px(3), kIce, opacity);
+    }
 }
 
 void draw_connection_symbol(lv_event_t *event) {
@@ -1238,32 +1515,7 @@ void draw_connection_symbol(lv_event_t *event) {
         return;
     }
 
-    draw_phone_body(layer, area, kWhite, LV_OPA_COVER);
-    const bool connecting =
-        ui.lifecycle_visual == LifecycleVisual::PhoneConnecting;
-    const int speed = connecting ? 2 : 1;
-    for(int index = 0; index < 3; ++index) {
-        lv_draw_arc_dsc_t scan;
-        lv_draw_arc_dsc_init(&scan);
-        scan.color = index == 0 ? kWhite : kQuiet;
-        scan.width = px(index == 0 ? 4 : 3);
-        scan.opa = static_cast<lv_opa_t>(220 - index * 55);
-        scan.rounded = 1;
-        scan.center = {center_x, center_y};
-        scan.radius = px(66 - index * 7);
-        const int start =
-            (static_cast<int>(ui.lifecycle_phase_deg) * speed + index * 112) %
-            360;
-        scan.start_angle = start;
-        scan.end_angle = start + (connecting ? 54 : 34);
-        lv_draw_arc(layer, &scan);
-    }
-    const int orbit_x = static_cast<int>(
-        std::lround(center_x + std::sin(phase * speed) * px(66.0)));
-    const int orbit_y = static_cast<int>(
-        std::lround(center_y - std::cos(phase * speed) * px(66.0)));
-    draw_disc(layer, orbit_x, orbit_y, px(connecting ? 11 : 9), kWhite,
-              LV_OPA_COVER);
+    draw_pairing_devices(layer, area, ui.lifecycle_visual == LifecycleVisual::PhoneConnecting);
 }
 
 void set_layer_opacity(void *object, int32_t opacity) {
@@ -1272,38 +1524,34 @@ void set_layer_opacity(void *object, int32_t opacity) {
 
 void apply_lifecycle_content(LifecycleVisual visual) {
     ui.lifecycle_visual = visual;
-    const char *kicker = "MOTO GPS / PHONE LINK";
     const char *title = "";
     const char *subtitle = "";
     lv_color_t title_color = kWhite;
     switch(visual) {
         case LifecycleVisual::PhoneOffline:
-            title = "CONNECT PHONE";
+            title = "Waiting for phone";
             subtitle = "请打开手机应用";
             break;
         case LifecycleVisual::PhoneConnecting:
-            title = "CONNECTING";
+            title = "Connecting";
             subtitle = "正在建立连接";
             break;
         case LifecycleVisual::Connected:
-            title = "CONNECTED";
+            title = "Connected";
             subtitle = "连接成功";
             title_color = kGreen;
             break;
         case LifecycleVisual::Ready:
-            kicker = "MOTO GPS / READY";
-            title = "READY TO RIDE";
+            title = "Ready to ride";
             subtitle = "请在手机选择目的地";
             break;
         case LifecycleVisual::Planning:
-            kicker = "MOTO GPS / ROUTE";
-            title = "BUILDING ROUTE";
+            title = "Building route";
             subtitle = "正在规划路线";
             break;
         case LifecycleVisual::Hidden:
             break;
     }
-    lv_label_set_text(ui.nav_lifecycle_kicker, kicker);
     lv_label_set_text(ui.nav_lifecycle_title, title);
     lv_label_set_text(ui.nav_lifecycle_subtitle, subtitle);
     lv_obj_set_style_text_color(ui.nav_lifecycle_title, title_color, 0);
@@ -1410,7 +1658,8 @@ void refresh_lifecycle() {
 
 void lifecycle_tick(lv_timer_t *) {
     if(ui.reduce_motion || ui.nav_lifecycle_symbol == nullptr ||
-       ui.lifecycle_visual == LifecycleVisual::Hidden) {
+       ui.lifecycle_visual == LifecycleVisual::Hidden ||
+       ui.lifecycle_visual == LifecycleVisual::PhoneOffline || ui.page != MOTO_UI_PAGE_NAVIGATION) {
         return;
     }
     const std::uint16_t step =
@@ -1471,6 +1720,8 @@ void update_nav_status(const moto_ui_state_t *state) {
 }
 
 void update_navigation(const moto_ui_state_t *state) {
+    ui.follow_target = moto::ui::follow_view(*state);
+    ui.moving_fix = state->moving_fix;
     update_building_geometry(state);
     update_road_geometry(state);
     update_route_geometry(state);
@@ -1579,20 +1830,20 @@ void update_compass(const moto_ui_state_t *state) {
 
 void update_music_view() {
     lv_label_set_text(ui.music_source, ui.music.connected ? ui.music_source_text : "PHONE NOT CONNECTED");
-    lv_label_set_text(ui.music_title, ui.music_title_text);
-    lv_label_set_text(ui.music_artist, ui.music_artist_text);
+    lv_label_set_text(ui.music_title, ui.music.connected ? ui.music_title_text : "");
+    lv_label_set_text(ui.music_artist, ui.music.connected ? ui.music_artist_text : "");
     lv_label_set_text(ui.music_button_labels[1], ui.music.playing ? "II" : ">");
     lv_label_set_text(ui.music_button_labels[3], ui.music.liked ? "SENT" : "LIKE");
-    if(ui.music.like_available) {
+    if(ui.music.connected && ui.music.like_available) {
         lv_obj_remove_flag(ui.music_buttons[3], LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_add_flag(ui.music_buttons[3], LV_OBJ_FLAG_HIDDEN);
     }
-    lv_obj_set_style_border_color(ui.music_disc,
-                                  ui.music.playing ? kIce : kGraphite, 0);
+    for(int i = 0; i < 3; ++i) lv_obj_set_flag(ui.music_buttons[i], LV_OBJ_FLAG_HIDDEN, !ui.music.connected);
 }
 
 void music_button_event(lv_event_t *event) {
+    if(ui.page_swiped || !ui.music.connected) return;
     const auto command = static_cast<moto_music_command_t>(
         reinterpret_cast<std::intptr_t>(lv_event_get_user_data(event)));
     if(command == MOTO_MUSIC_TOGGLE_PLAYBACK) {
@@ -1602,6 +1853,86 @@ void music_button_event(lv_event_t *event) {
     }
     update_music_view();
     if(ui.music_callback != nullptr) ui.music_callback(command, ui.music_callback_context);
+}
+
+void set_camera_label(lv_obj_t *label, const char *text) {
+    if(std::strcmp(lv_label_get_text(label), text) != 0) lv_label_set_text(label, text);
+}
+
+void update_camera_view(bool expired = false) {
+    const auto phase = expired ? MOTO_CAMERA_DISCONNECTED : ui.camera.phase;
+    const char *status = "DISCONNECTED";
+    auto color = kSoft;
+    bool start = false;
+    bool stop = false;
+    switch(phase) {
+        case MOTO_CAMERA_DISCONNECTED: break;
+        case MOTO_CAMERA_CONNECTING: status = "CONNECTING"; break;
+        case MOTO_CAMERA_UNAVAILABLE: status = "UNAVAILABLE"; color = kAmber; break;
+        case MOTO_CAMERA_IDLE: status = "READY"; start = true; break;
+        case MOTO_CAMERA_RECORDING: status = "RECORDING"; color = kRed; stop = true; break;
+        case MOTO_CAMERA_STARTING: status = "STARTING"; break;
+        case MOTO_CAMERA_STOPPING: status = "STOPPING"; break;
+        case MOTO_CAMERA_START_FAILED: status = "START FAILED"; color = kAmber; start = true; break;
+        case MOTO_CAMERA_STOP_FAILED: status = "STOP FAILED"; color = kRed; stop = true; break;
+        case MOTO_CAMERA_STATUS_UNKNOWN: status = "STATUS UNKNOWN"; color = kAmber; start = stop = true; break;
+        case MOTO_CAMERA_IDLE_FROM_COMMAND: status = "LAST: STOPPED"; color = kAmber; start = stop = true; break;
+        case MOTO_CAMERA_RECORDING_FROM_COMMAND: status = "LAST: STARTED"; color = kAmber; start = stop = true; break;
+        case MOTO_CAMERA_PRE_RECORDING: status = "PRE-REC"; color = kAmber; start = true; break;
+    }
+    // A pending stop preserves the last confirmed indicator until camera telemetry changes.
+    if(phase != MOTO_CAMERA_STOPPING) {
+        const bool recording = phase == MOTO_CAMERA_RECORDING || phase == MOTO_CAMERA_STOP_FAILED;
+        lv_obj_set_flag(ui.recording_dot, LV_OBJ_FLAG_HIDDEN, !recording);
+    }
+    set_camera_label(ui.camera_name, ui.camera_name_text[0] ? ui.camera_name_text : "Camera");
+    if(std::strcmp(lv_label_get_text(ui.camera_status), status) != 0) {
+        lv_label_set_text(ui.camera_status, status);
+        lv_obj_set_style_text_color(ui.camera_status, color, 0);
+    }
+
+    char time[24] = "--:--";
+    const auto seconds = ui.camera.elapsed_seconds;
+    if(!expired && seconds != UINT32_MAX) {
+        const auto hours = static_cast<unsigned>(seconds / 3600U);
+        const auto minutes = static_cast<unsigned>((seconds / 60U) % 60U);
+        const auto remainder = static_cast<unsigned>(seconds % 60U);
+        if(hours != 0U) std::snprintf(time, sizeof(time), "%u:%02u:%02u", hours, minutes, remainder);
+        else std::snprintf(time, sizeof(time), "%02u:%02u", minutes, remainder);
+    }
+    set_camera_label(ui.camera_time, time);
+
+    char battery[24] = "CAMERA  --%";
+    if(!expired && ui.camera.battery_percent >= 0) {
+        std::snprintf(battery, sizeof(battery), "CAMERA  %d%%", ui.camera.battery_percent);
+    }
+    set_camera_label(ui.camera_battery, battery);
+    for(int i = 0; i < 2; ++i) {
+        lv_obj_t *button = ui.camera_buttons[i];
+        if(i == 0 ? start : stop) {
+            const bool two_buttons = start && stop;
+            lv_obj_set_width(button, px(two_buttons ? 96 : 180));
+            lv_obj_align(button, LV_ALIGN_TOP_MID, px(two_buttons ? (i == 0 ? -53 : 53) : 0), px(246));
+            lv_obj_remove_flag(button, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(button, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+}
+
+void expire_camera_status(lv_timer_t *timer) {
+    lv_timer_pause(timer);
+    update_camera_view(true);
+}
+
+void camera_button_event(lv_event_t *event) {
+    if(ui.page_swiped || !ui.camera_page_enabled || ui.page != MOTO_UI_PAGE_CAMERA || !ui.camera_callback ||
+       lv_tick_elaps(ui.camera_received_ms) >= kCameraStatusLifetimeMs) return;
+    const bool start = lv_event_get_target_obj(event) == ui.camera_buttons[0];
+    if(ui.camera_callback(start, ui.camera.token, ui.camera_callback_context)) {
+        ui.camera.phase = start ? MOTO_CAMERA_STARTING : MOTO_CAMERA_STOPPING;
+        update_camera_view();
+    }
 }
 
 void create_page_dots() {
@@ -1623,12 +1954,8 @@ void create_page_dots() {
 void create_navigation_page() {
     lv_obj_t *page = ui.pages[MOTO_UI_PAGE_NAVIGATION];
     ui.nav_map = make_layer(page);
-    // The map is the topmost hit target across most of the navigation page.
-    // Forward swipe gestures to the page/screen. Local demo activation is not
-    // bound to a long press: a glove, mount or palm must never replace active
-    // phone guidance with the built-in fixture while riding.
-    lv_obj_add_flag(ui.nav_map, LV_OBJ_FLAG_EVENT_BUBBLE);
     lv_obj_add_flag(ui.nav_map, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    install_map_touch(ui.nav_map);
 
     // Draw the real footprints as a quiet fill and outline below streets
     // and route guidance. No extra geometry is sent over BLE.
@@ -1675,6 +2002,8 @@ void create_navigation_page() {
     ui.nav_marker = lv_obj_create(ui.nav_map);
     lv_obj_remove_style_all(ui.nav_marker);
     lv_obj_set_size(ui.nav_marker, px(35), px(37));
+    lv_obj_set_style_transform_pivot_x(ui.nav_marker, px(17), 0);
+    lv_obj_set_style_transform_pivot_y(ui.nav_marker, px(19), 0);
     lv_obj_set_pos(ui.nav_marker, px(163), px(177));
     lv_obj_clear_flag(ui.nav_marker, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(ui.nav_marker, draw_vehicle_marker,
@@ -1738,34 +2067,28 @@ void create_navigation_page() {
     lv_obj_add_flag(ui.nav_lifecycle, LV_OBJ_FLAG_EVENT_BUBBLE);
     lv_obj_add_flag(ui.nav_lifecycle, LV_OBJ_FLAG_GESTURE_BUBBLE);
 
-    ui.nav_lifecycle_kicker = make_label(
-        ui.nav_lifecycle, &lv_font_montserrat_16, kQuiet,
-        "MOTO GPS / PHONE LINK");
-    lv_obj_set_style_text_letter_space(ui.nav_lifecycle_kicker, px(2), 0);
-    lv_obj_align(ui.nav_lifecycle_kicker, LV_ALIGN_TOP_MID, 0, px(39));
+    auto *brand = make_label(ui.nav_lifecycle, &lv_font_montserrat_20, kSoft, "Glimpse");
+    lv_obj_align(brand, LV_ALIGN_TOP_MID, 0, px(42));
 
     ui.nav_lifecycle_symbol = lv_obj_create(ui.nav_lifecycle);
     lv_obj_remove_style_all(ui.nav_lifecycle_symbol);
     lv_obj_set_size(ui.nav_lifecycle_symbol, px(150), px(150));
-    lv_obj_align(ui.nav_lifecycle_symbol, LV_ALIGN_TOP_MID, 0, px(61));
+    lv_obj_align(ui.nav_lifecycle_symbol, LV_ALIGN_TOP_MID, 0, px(75));
     lv_obj_clear_flag(ui.nav_lifecycle_symbol, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(ui.nav_lifecycle_symbol, draw_connection_symbol,
                         LV_EVENT_DRAW_MAIN_END, nullptr);
 
     ui.nav_lifecycle_title = make_label(
-        ui.nav_lifecycle, &lv_font_montserrat_28, kWhite, "CONNECT PHONE");
+        ui.nav_lifecycle, &lv_font_montserrat_28, kWhite, "");
     lv_obj_set_width(ui.nav_lifecycle_title, px(310));
-    lv_obj_set_style_text_align(ui.nav_lifecycle_title,
-                                LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_letter_space(ui.nav_lifecycle_title, px(2), 0);
-    lv_obj_align(ui.nav_lifecycle_title, LV_ALIGN_TOP_MID, 0, px(231));
+    lv_obj_set_style_text_align(ui.nav_lifecycle_title, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(ui.nav_lifecycle_title, LV_ALIGN_TOP_MID, 0, px(216));
 
     ui.nav_lifecycle_subtitle = make_label(
-        ui.nav_lifecycle, &moto_font_nav_16, kSoft, "请打开手机应用");
+        ui.nav_lifecycle, &moto_font_nav_16, kSoft, "");
     lv_obj_set_width(ui.nav_lifecycle_subtitle, px(280));
-    lv_obj_set_style_text_align(ui.nav_lifecycle_subtitle,
-                                LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(ui.nav_lifecycle_subtitle, LV_ALIGN_TOP_MID, 0, px(278));
+    lv_obj_set_style_text_align(ui.nav_lifecycle_subtitle, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(ui.nav_lifecycle_subtitle, LV_ALIGN_TOP_MID, 0, px(255));
 
     ui.nav_lifecycle_timer = lv_timer_create(lifecycle_tick, 40, nullptr);
     ui.nav_success_timer = lv_timer_create(connection_success_timeout,
@@ -1856,33 +2179,30 @@ void create_compass_page() {
 
 void create_music_page() {
     lv_obj_t *page = ui.pages[MOTO_UI_PAGE_MUSIC];
-    ui.music_source = make_label(page, &lv_font_montserrat_16, kQuiet, "APPLE MUSIC");
+    ui.music_source = make_label(page, &lv_font_montserrat_16, kQuiet, "");
     lv_obj_set_style_text_letter_space(ui.music_source, px(2), 0);
     lv_obj_align(ui.music_source, LV_ALIGN_TOP_MID, 0, px(37));
 
-    ui.music_disc = lv_obj_create(page);
-    lv_obj_set_size(ui.music_disc, px(104), px(104));
-    lv_obj_align(ui.music_disc, LV_ALIGN_TOP_MID, 0, px(71));
-    lv_obj_set_style_radius(ui.music_disc, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(ui.music_disc, kGraphite, 0);
-    lv_obj_set_style_bg_opa(ui.music_disc, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(ui.music_disc, px(5), 0);
-    lv_obj_set_style_border_color(ui.music_disc, kIce, 0);
-    lv_obj_set_style_pad_all(ui.music_disc, 0, 0);
-    lv_obj_t *core = lv_obj_create(ui.music_disc);
-    lv_obj_set_size(core, px(30), px(30));
-    lv_obj_center(core);
-    lv_obj_set_style_radius(core, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(core, kBlack, 0);
-    lv_obj_set_style_bg_opa(core, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(core, 0, 0);
+    ui.artwork_desc.header.magic = LV_IMAGE_HEADER_MAGIC;
+    ui.artwork_desc.header.cf = LV_COLOR_FORMAT_RGB565;
+    ui.artwork_desc.header.w = MOTO_ARTWORK_SIDE;
+    ui.artwork_desc.header.h = MOTO_ARTWORK_SIDE;
+    ui.artwork_desc.header.stride = MOTO_ARTWORK_SIDE * 2;
+    ui.artwork_desc.data = ui.artwork_pixels;
+    ui.artwork_desc.data_size = sizeof(ui.artwork_pixels);
+    ui.music_artwork = lv_image_create(page);
+    lv_image_set_src(ui.music_artwork, &ui.artwork_desc);
+    lv_image_set_scale(ui.music_artwork, px(104) * 256 / MOTO_ARTWORK_SIDE);
+    lv_obj_align(ui.music_artwork, LV_ALIGN_CENTER, 0, px(-57));
+    lv_obj_remove_flag(ui.music_artwork, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(ui.music_artwork, LV_OBJ_FLAG_HIDDEN);
 
-    ui.music_title = make_label(page, &lv_font_montserrat_20, kWhite, "NIGHT RIDE");
+    ui.music_title = make_label(page, &lv_font_montserrat_20, kWhite, "");
     lv_obj_set_width(ui.music_title, px(260));
     lv_obj_set_style_text_align(ui.music_title, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(ui.music_title, LV_LABEL_LONG_DOT);
     lv_obj_align(ui.music_title, LV_ALIGN_TOP_MID, 0, px(190));
-    ui.music_artist = make_label(page, &lv_font_montserrat_16, kQuiet, "PHONE NOW PLAYING");
+    ui.music_artist = make_label(page, &lv_font_montserrat_16, kQuiet, "");
     lv_obj_set_width(ui.music_artist, px(260));
     lv_obj_set_style_text_align(ui.music_artist, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(ui.music_artist, LV_LABEL_LONG_DOT);
@@ -1933,6 +2253,44 @@ void create_music_page() {
     }
 }
 
+void create_camera_page() {
+    auto *page = ui.pages[MOTO_UI_PAGE_CAMERA];
+    ui.camera.battery_percent = -1;
+    ui.camera.elapsed_seconds = UINT32_MAX;
+    ui.camera_name = make_label(page, &lv_font_montserrat_20, kWhite, "CAMERA");
+    lv_obj_set_width(ui.camera_name, px(260));
+    lv_obj_set_style_text_align(ui.camera_name, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(ui.camera_name, LV_LABEL_LONG_DOT);
+    lv_obj_align(ui.camera_name, LV_ALIGN_TOP_MID, 0, px(47));
+    ui.camera_status = make_label(page, &lv_font_montserrat_20, kSoft, "DISCONNECTED");
+    lv_obj_align(ui.camera_status, LV_ALIGN_TOP_MID, 0, px(93));
+    ui.camera_time = make_label(page, &lv_font_montserrat_48, kWhite, "--:--");
+    lv_obj_align(ui.camera_time, LV_ALIGN_TOP_MID, 0, px(129));
+    ui.camera_battery = make_label(page, &lv_font_montserrat_16, kSoft, "CAMERA  --%");
+    lv_obj_align(ui.camera_battery, LV_ALIGN_TOP_MID, 0, px(201));
+
+    for(int i = 0; i < 2; ++i) {
+        auto *button = lv_button_create(page);
+        ui.camera_buttons[i] = button;
+        lv_obj_remove_style_all(button);
+        lv_obj_set_height(button, px(58));
+        lv_obj_remove_flag(button, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
+        lv_obj_remove_flag(button, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(button, LV_OBJ_FLAG_PRESS_LOCK);
+        lv_obj_set_style_radius(button, px(24), 0);
+        lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(button, i == 0 ? kWhite : kRed, 0);
+        lv_obj_set_style_bg_opa(button, LV_OPA_70, LV_STATE_PRESSED);
+        lv_obj_add_flag(button, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_event_cb(button, camera_button_event, LV_EVENT_SHORT_CLICKED, nullptr);
+        auto *label = make_label(button, &lv_font_montserrat_20, kBlack,
+                                 i == 0 ? "RECORD" : "STOP");
+        lv_obj_center(label);
+    }
+    ui.camera_timer = lv_timer_create(expire_camera_status, kCameraStatusLifetimeMs, nullptr);
+    lv_timer_pause(ui.camera_timer);
+}
+
 void set_boot_content_opacity(void *object, int32_t opacity) {
     lv_obj_set_style_opa(static_cast<lv_obj_t *>(object), opacity, 0);
 }
@@ -1946,6 +2304,10 @@ extern "C" void moto_nav_ui_show_boot_screen(void) {
     if(ui.page_dots_timer != nullptr) {
         lv_timer_delete(ui.page_dots_timer);
         ui.page_dots_timer = nullptr;
+    }
+    if(ui.camera_timer != nullptr) {
+        lv_timer_delete(ui.camera_timer);
+        ui.camera_timer = nullptr;
     }
     if(ui.nav_route_motion_timer != nullptr) {
         lv_timer_delete(ui.nav_route_motion_timer);
@@ -1974,37 +2336,8 @@ extern "C" void moto_nav_ui_show_boot_screen(void) {
     lv_obj_t *content = make_layer(ui.screen);
     lv_obj_set_style_opa(content, LV_OPA_TRANSP, 0);
 
-    lv_obj_t *moto = make_label(content, &lv_font_montserrat_48,
-                                boot_white, "MOTO");
-    lv_obj_set_style_text_letter_space(moto, px(4), 0);
-    lv_obj_set_style_text_outline_stroke_color(moto, boot_white, 0);
-    lv_obj_set_style_text_outline_stroke_width(moto, px(2), 0);
-    lv_obj_set_style_text_outline_stroke_opa(moto, LV_OPA_COVER, 0);
-    lv_obj_set_style_transform_scale_x(moto, 340, 0);
-    lv_obj_set_style_transform_scale_y(moto, 340, 0);
-    lv_obj_align(moto, LV_ALIGN_CENTER, 0, px(-37));
-
-    lv_obj_t *gps = make_label(content, &lv_font_montserrat_48,
-                               boot_white, "GPS");
-    lv_obj_set_style_text_letter_space(gps, px(10), 0);
-    lv_obj_set_style_text_outline_stroke_color(gps, boot_white, 0);
-    lv_obj_set_style_text_outline_stroke_width(gps, px(2), 0);
-    lv_obj_set_style_text_outline_stroke_opa(gps, LV_OPA_COVER, 0);
-    lv_obj_set_style_transform_scale_x(gps, 340, 0);
-    lv_obj_set_style_transform_scale_y(gps, 340, 0);
-    lv_obj_align(gps, LV_ALIGN_CENTER, 0, px(35));
-
-    // One deliberate signature: a road-like diagonal cut through two solid
-    // white velocity bars. No grey, colour or decorative loading spinner.
-    for(int i = 0; i < 2; ++i) {
-        lv_obj_t *bar = lv_obj_create(content);
-        lv_obj_remove_style_all(bar);
-        lv_obj_set_size(bar, px(i == 0 ? 56 : 38), px(5));
-        lv_obj_set_pos(bar, px(i == 0 ? 73 : 250), px(i == 0 ? 259 : 94));
-        lv_obj_set_style_bg_color(bar, boot_white, 0);
-        lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
-        lv_obj_set_style_transform_rotation(bar, -120, 0);
-    }
+    lv_obj_t *brand = make_label(content, &lv_font_montserrat_48, boot_white, "Glimpse");
+    lv_obj_center(brand);
 
     lv_anim_t fade;
     lv_anim_init(&fade);
@@ -2038,34 +2371,80 @@ extern "C" void moto_nav_ui_show_power_off_screen(void) {
         ui.nav_success_timer = nullptr;
     }
 
-    lv_obj_clean(ui.screen);
-    lv_obj_set_style_bg_color(ui.screen, LV_COLOR_MAKE(0x00, 0x00, 0x00), 0);
-    lv_obj_set_style_bg_opa(ui.screen, LV_OPA_COVER, 0);
+    // The renderer and BLE callbacks can still update their retained widgets
+    // until the rails fall or the MCU restarts. Keep that tree alive.
+    lv_obj_t *overlay = make_layer(ui.screen);
+    lv_obj_set_style_bg_color(overlay, LV_COLOR_MAKE(0x00, 0x00, 0x00), 0);
+    lv_obj_set_style_bg_opa(overlay, LV_OPA_COVER, 0);
 
-    lv_obj_t *brand = make_label(ui.screen, &lv_font_montserrat_48,
-                                 LV_COLOR_MAKE(0xFF, 0xFF, 0xFF), "MOTO");
-    lv_obj_set_style_text_letter_space(brand, px(4), 0);
-    lv_obj_set_style_text_outline_stroke_color(
-        brand, LV_COLOR_MAKE(0xFF, 0xFF, 0xFF), 0);
-    lv_obj_set_style_text_outline_stroke_width(brand, px(2), 0);
-    lv_obj_set_style_text_outline_stroke_opa(brand, LV_OPA_COVER, 0);
+    lv_obj_t *brand = make_label(overlay, &lv_font_montserrat_48,
+                                 LV_COLOR_MAKE(0xFF, 0xFF, 0xFF), "Glimpse");
     lv_obj_align(brand, LV_ALIGN_CENTER, 0, px(-18));
 
-    lv_obj_t *status = make_label(ui.screen, &lv_font_montserrat_16,
+    lv_obj_t *status = make_label(overlay, &lv_font_montserrat_16,
                                   LV_COLOR_MAKE(0xFF, 0xFF, 0xFF),
                                   "POWER OFF");
     lv_obj_set_style_text_letter_space(status, px(4), 0);
     lv_obj_align(status, LV_ALIGN_CENTER, 0, px(35));
 }
 
+namespace {
+const char *battery_symbol(int percent) {
+    if(percent < 10) return LV_SYMBOL_BATTERY_EMPTY;
+    if(percent < 35) return LV_SYMBOL_BATTERY_1;
+    if(percent < 65) return LV_SYMBOL_BATTERY_2;
+    if(percent < 90) return LV_SYMBOL_BATTERY_3;
+    return LV_SYMBOL_BATTERY_FULL;
+}
+}
+
+extern "C" void moto_nav_ui_set_battery(int percent, bool charging) {
+    if(!ui.battery) return;
+    char text[32];
+    if(percent >= 0) std::snprintf(text, sizeof(text), "%s %d%%",
+                                  charging ? LV_SYMBOL_CHARGE : battery_symbol(percent), percent);
+    else std::snprintf(text, sizeof(text), "%s --", LV_SYMBOL_BATTERY_EMPTY);
+    if(std::strcmp(lv_label_get_text(ui.battery), text))
+        lv_label_set_text(ui.battery, text);
+    lv_obj_set_style_text_color(ui.battery, charging ? kGreen :
+                                percent >= 0 && percent <= 15 ? kAmber : kWhite, 0);
+    lv_obj_remove_flag(ui.battery, LV_OBJ_FLAG_HIDDEN);
+}
+
+extern "C" void moto_nav_ui_show_charge_screen(void) {
+    auto *screen = lv_screen_active();
+    lv_obj_clean(screen);
+    lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
+    ui.charge_icon = make_label(screen, &lv_font_montserrat_48, kGreen,
+                                LV_SYMBOL_BATTERY_EMPTY);
+    lv_obj_align(ui.charge_icon, LV_ALIGN_CENTER, 0, px(-54));
+    ui.charge_value = make_label(screen, &lv_font_montserrat_48, kWhite, "--");
+    lv_obj_center(ui.charge_value);
+    ui.charge_status = make_label(screen, &lv_font_montserrat_16, kSoft, "");
+    lv_obj_align(ui.charge_status, LV_ALIGN_CENTER, 0, px(46));
+}
+
+extern "C" void moto_nav_ui_update_charge_screen(int percent, bool charging, bool usb_present) {
+    if(!ui.charge_value) return;
+    char value[12] = "--";
+    if(percent >= 0) std::snprintf(value, sizeof(value), "%d%%", percent);
+    const char *status = !usb_present ? "" : charging ? "CHARGING" :
+                         percent == 100 ? "FULL" : "USB POWER";
+    const char *icon = battery_symbol(percent);
+    if(std::strcmp(value, lv_label_get_text(ui.charge_value))) lv_label_set_text(ui.charge_value, value);
+    if(std::strcmp(status, lv_label_get_text(ui.charge_status))) lv_label_set_text(ui.charge_status, status);
+    if(std::strcmp(icon, lv_label_get_text(ui.charge_icon))) lv_label_set_text(ui.charge_icon, icon);
+}
+
 extern "C" void moto_nav_ui_create(void) {
+    if(ui.camera_timer != nullptr) lv_timer_delete(ui.camera_timer);
     reset_ui_state();
     ui.screen = lv_screen_active();
     lv_obj_clean(ui.screen);
     lv_obj_remove_flag(ui.screen, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(ui.screen, kBlack, 0);
     lv_obj_set_style_bg_opa(ui.screen, LV_OPA_COVER, 0);
-    lv_obj_add_event_cb(ui.screen, gesture_event, LV_EVENT_GESTURE, nullptr);
     for(int i = 0; i < MOTO_UI_PAGE_COUNT; ++i) {
         ui.pages[i] = make_layer(ui.screen);
         lv_obj_add_flag(ui.pages[i], LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -2074,15 +2453,33 @@ extern "C" void moto_nav_ui_create(void) {
     create_speed_page();
     create_compass_page();
     create_music_page();
+    create_camera_page();
+    // A child of navigation, above its lifecycle overlay, so REC survives
+    // waiting, planning and guidance without appearing on unrelated pages.
+    ui.recording_dot = lv_obj_create(ui.pages[MOTO_UI_PAGE_NAVIGATION]);
+    lv_obj_remove_style_all(ui.recording_dot);
+    lv_obj_set_size(ui.recording_dot, px(10), px(10));
+    lv_obj_set_pos(ui.recording_dot, px(115), px(41));
+    lv_obj_set_style_radius(ui.recording_dot, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(ui.recording_dot, kRed, 0);
+    lv_obj_set_style_bg_opa(ui.recording_dot, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(ui.recording_dot, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(ui.recording_dot, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(ui.recording_dot, LV_OBJ_FLAG_HIDDEN);
     create_page_dots();
+    ui.battery = make_label(ui.screen, &lv_font_montserrat_16, kWhite, "");
+    lv_obj_set_style_bg_color(ui.battery, kBlack, 0);
+    lv_obj_set_style_bg_opa(ui.battery, LV_OPA_90, 0);
+    lv_obj_set_style_radius(ui.battery, px(8), 0);
+    lv_obj_set_style_pad_hor(ui.battery, px(4), 0);
+    lv_obj_align(ui.battery, LV_ALIGN_BOTTOM_MID, 0, px(-28));
+    lv_obj_add_flag(ui.battery, LV_OBJ_FLAG_HIDDEN);
     // Press events are delivered to the topmost object under the finger, not
     // necessarily to its page. Register once across the finished tree so any
     // touch reliably wakes the dots, including the map and music controls.
-    install_interaction_wake(ui.screen);
+    install_page_touch(ui.screen);
 
-    moto_music_state_t initial_music = {
-        "APPLE MUSIC", "NIGHT RIDE", "PHONE NOW PLAYING", 1, 1, 0, 0,
-    };
+    moto_music_state_t initial_music{};
     moto_nav_ui_set_music_state(&initial_music);
 
     moto_ui_state_t initial{};
@@ -2105,6 +2502,7 @@ extern "C" void moto_nav_ui_set_state(const moto_ui_state_t *state) {
         case MOTO_UI_PAGE_SPEED: update_speedometer(state); break;
         case MOTO_UI_PAGE_COMPASS: update_compass(state); break;
         case MOTO_UI_PAGE_MUSIC:
+        case MOTO_UI_PAGE_CAMERA:
         case MOTO_UI_PAGE_COUNT: break;
     }
 }
@@ -2136,6 +2534,7 @@ extern "C" void moto_nav_ui_set_phone_connection(
         connection == MOTO_UI_PHONE_ONLINE &&
         ui.phone_connection != MOTO_UI_PHONE_ONLINE;
     ui.phone_connection = connection;
+    if(connection == MOTO_UI_PHONE_OFFLINE) ui.phone_browsing = false;
     if(became_online) {
         ui.lifecycle_success_active = true;
         if(ui.nav_success_timer != nullptr) {
@@ -2181,21 +2580,87 @@ extern "C" void moto_nav_ui_set_page_change_callback(
 
 extern "C" void moto_nav_ui_set_music_state(const moto_music_state_t *state) {
     if(state == nullptr || ui.screen == nullptr) return;
+    // Direct callers can replace metadata independently of the BLE renderer.
+    if(!state->connected || std::strcmp(ui.music_title_text, state->track_title ? state->track_title : "") ||
+       std::strcmp(ui.music_artist_text, state->artist_name ? state->artist_name : "")) {
+        moto_nav_ui_set_artwork(nullptr);
+    }
     ui.music = *state;
     copy_text(ui.music_source_text, sizeof(ui.music_source_text),
-              state->source_name, "PHONE MEDIA");
+              state->source_name, "MUSIC");
     copy_text(ui.music_title_text, sizeof(ui.music_title_text),
-              state->track_title, "--");
+              state->track_title, "");
     copy_text(ui.music_artist_text, sizeof(ui.music_artist_text),
-              state->artist_name, "--");
+              state->artist_name, "");
     ui.music.source_name = ui.music_source_text;
     ui.music.track_title = ui.music_title_text;
     ui.music.artist_name = ui.music_artist_text;
     update_music_view();
 }
 
+extern "C" void moto_nav_ui_set_camera_state(const moto_camera_state_t *state) {
+    if(!ui.camera_name) return;
+    if(!state) {
+        if(!ui.camera_page_enabled) return;
+        ui.camera_page_enabled = false;
+        ui.camera = {};
+        lv_timer_pause(ui.camera_timer);
+        ui.camera_name_text[0] = 0;
+        ui.camera.battery_percent = -1;
+        ui.camera.elapsed_seconds = UINT32_MAX;
+        update_camera_view(true);
+        if(!ui.explicit_page_order && ui.page == MOTO_UI_PAGE_CAMERA) {
+            show_page(MOTO_UI_PAGE_NAVIGATION, true);
+            if(ui.page_callback) ui.page_callback(MOTO_UI_PAGE_NAVIGATION, ui.page_callback_context);
+        }
+        update_page_dots();
+        return;
+    }
+    const bool was_enabled = ui.camera_page_enabled;
+    ui.camera_page_enabled = true;
+    if(state->token != ui.camera.token || lv_tick_elaps(ui.camera_received_ms) >= kCameraStatusLifetimeMs) {
+        lv_obj_add_flag(ui.recording_dot, LV_OBJ_FLAG_HIDDEN);
+    }
+    ui.camera = *state;
+    copy_text(ui.camera_name_text, sizeof(ui.camera_name_text), state->name, "CAMERA");
+    ui.camera.name = ui.camera_name_text;
+    ui.camera_received_ms = lv_tick_get();
+    lv_timer_reset(ui.camera_timer);
+    lv_timer_resume(ui.camera_timer);
+    update_camera_view();
+    if(!was_enabled) reveal_page_dots();
+}
+
+extern "C" void moto_nav_ui_set_camera_command_callback(moto_camera_command_callback_t callback,
+                                                          void *context) {
+    ui.camera_callback = callback;
+    ui.camera_callback_context = context;
+}
+
+extern "C" void moto_nav_ui_set_display_order(uint16_t order) {
+    if(!ui.screen || (ui.explicit_page_order && ui.page_order == order)) return;
+    ui.explicit_page_order = true;
+    ui.page_order = order;
+    if(!page_visible(ui.page)) show_page(MOTO_UI_PAGE_NAVIGATION, true);
+    reveal_page_dots();
+}
+
+extern "C" void moto_nav_ui_set_artwork(const uint8_t *rgb565_le) {
+    if(!ui.music_artwork) return;
+    if(rgb565_le) {
+        lv_image_cache_drop(&ui.artwork_desc);
+        std::memcpy(ui.artwork_pixels, rgb565_le, sizeof(ui.artwork_pixels));
+        lv_image_set_src(ui.music_artwork, &ui.artwork_desc);
+        lv_obj_invalidate(ui.music_artwork);
+    }
+    lv_obj_set_flag(ui.music_artwork, LV_OBJ_FLAG_HIDDEN, !rgb565_le);
+    lv_obj_align(ui.music_title, LV_ALIGN_TOP_MID, 0, px(rgb565_le ? 190 : 131));
+    lv_obj_align(ui.music_artist, LV_ALIGN_TOP_MID, 0, px(rgb565_le ? 216 : 160));
+}
+
 extern "C" void moto_nav_ui_set_page_order(uint8_t packed_order) {
-    if(ui.screen == nullptr || ui.page_order == packed_order) return;
+    if(ui.screen == nullptr || (!ui.explicit_page_order && ui.page_order == packed_order)) return;
+    ui.explicit_page_order = false;
     ui.page_order = packed_order;
     if(!page_visible(ui.page)) show_page(MOTO_UI_PAGE_NAVIGATION, true);
     reveal_page_dots();
@@ -2204,7 +2669,7 @@ extern "C" void moto_nav_ui_set_page_order(uint8_t packed_order) {
 extern "C" void moto_nav_ui_set_music_page_enabled(uint8_t enabled) {
     if(ui.screen == nullptr) return;
     ui.music_page_enabled = enabled != 0;
-    if(!ui.music_page_enabled && ui.page == MOTO_UI_PAGE_MUSIC) {
+    if(!ui.explicit_page_order && !ui.music_page_enabled && ui.page == MOTO_UI_PAGE_MUSIC) {
         show_page(MOTO_UI_PAGE_NAVIGATION, true);
     }
     update_page_dots();
@@ -2219,6 +2684,11 @@ extern "C" void moto_nav_ui_set_music_command_callback(
 extern "C" void moto_nav_ui_set_demo_active(uint8_t enabled) {
     ui.demo_active = enabled != 0;
     refresh_lifecycle();
+}
+
+extern "C" void moto_nav_ui_set_map_focus_callback(moto_map_focus_callback_t callback, void *context) {
+    ui.focus_callback = callback;
+    ui.focus_context = context;
 }
 
 extern "C" void moto_nav_ui_set_demo_change_callback(

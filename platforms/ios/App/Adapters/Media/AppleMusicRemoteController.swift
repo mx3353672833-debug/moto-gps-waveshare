@@ -1,5 +1,6 @@
 import Foundation
 import MediaPlayer
+import UIKit
 
 /// The media projection sent to the round display.  It intentionally models
 /// only state that Apple's public system-music API can read reliably.
@@ -12,6 +13,7 @@ struct PhoneMediaState: Equatable, Sendable {
     var sourceName = "APPLE MUSIC"
     var trackTitle = "尚未播放"
     var artistName = ""
+    var artworkRGB565: Data?
 
     // Apple does not expose a public API for changing the Apple Music
     // favourite state of the Music app's current item.
@@ -31,6 +33,9 @@ final class AppleMusicRemoteController: NSObject {
 
     private let player = MPMusicPlayerController.systemMusicPlayer
     private var started = false
+    private var artworkToken: UInt32?
+    private var cachedArtwork: Data?
+    private var artworkAttempt: TimeInterval = 0
     private var progressTask: Task<Void, Never>?
 
     override init() {
@@ -122,6 +127,8 @@ final class AppleMusicRemoteController: NSObject {
     func publishCurrentState() {
         let authorized = MPMediaLibrary.authorizationStatus() == .authorized
         guard authorized else {
+            artworkToken = nil
+            cachedArtwork = nil
             progressTask?.cancel()
             progressTask = nil
             onStateChange?(PhoneMediaState(
@@ -137,15 +144,17 @@ final class AppleMusicRemoteController: NSObject {
         let title = item?.title?.trimmingCharacters(in: .whitespacesAndNewlines)
         let artist = item?.artist?.trimmingCharacters(in: .whitespacesAndNewlines)
         let duration = item?.playbackDuration ?? 0
+        let token = Self.trackToken(for: item)
         onStateChange?(PhoneMediaState(
             connected: true,
             playing: playing,
-            trackToken: Self.trackToken(for: item),
+            trackToken: token,
             positionSeconds: Self.clampedSeconds(player.currentPlaybackTime),
             durationSeconds: Self.clampedSeconds(duration),
             sourceName: "APPLE MUSIC",
             trackTitle: title?.isEmpty == false ? title! : "尚未播放",
             artistName: artist?.isEmpty == false ? artist! : "",
+            artworkRGB565: artwork(for: item, token: token),
             likeAvailable: false,
             liked: false
         ))
@@ -176,6 +185,21 @@ final class AppleMusicRemoteController: NSObject {
         state == .playing || state == .seekingForward || state == .seekingBackward
     }
 
+    private func artwork(for item: MPMediaItem?, token: UInt32) -> Data? {
+        let now = ProcessInfo.processInfo.systemUptime
+        if artworkToken != token {
+            artworkToken = token
+            cachedArtwork = nil
+            artworkAttempt = -.infinity
+        }
+        guard let item, cachedArtwork == nil, now - artworkAttempt >= 5 else { return cachedArtwork }
+        artworkAttempt = now
+        let size = CGSize(width: RoundDisplayArtwork.side, height: RoundDisplayArtwork.side)
+        guard let image = item.artwork?.image(at: size) else { return nil }
+        cachedArtwork = RoundDisplayArtwork.pixels(from: image)
+        return cachedArtwork
+    }
+
     private static func clampedSeconds(_ value: TimeInterval) -> UInt16 {
         guard value.isFinite, value > 0 else { return 0 }
         return UInt16(clamping: Int(value.rounded()))
@@ -185,7 +209,8 @@ final class AppleMusicRemoteController: NSObject {
         guard let item else { return 0 }
         if item.persistentID != 0 {
             let id = item.persistentID
-            return UInt32(truncatingIfNeeded: id ^ (id >> 32))
+            let token = UInt32(truncatingIfNeeded: id ^ (id >> 32))
+            return token == 0 ? 1 : token
         }
         let identity = "\(item.title ?? "")\u{1f}\(item.artist ?? "")"
         var value: UInt32 = 2_166_136_261

@@ -247,6 +247,37 @@ final class SurroundingMapStoreTests: XCTestCase {
         store.reset()
     }
 
+    func testBrowseAndRecenterAtRestReplacePendingRequests() async throws {
+        let root = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = SurroundingMapStore(baseURL: URL(string: "https://example.invalid")!,
+                                        storageURL: root, loader: { tile in
+            try await Task.sleep(nanoseconds: 200_000_000)
+            return try mapTileTestData(tile)
+        })
+        let center = OfflineMapPointE6(latitudeE6: 40_000_000, longitudeE6: -73_000_000)
+        let focus = OfflineMapPointE6(latitudeE6: 40_010_500, longitudeE6: -73_000_000)
+        let browsing = expectation(description: "Focus selects an expanded window centered on the rider")
+        var seenBrowse = false
+        store.onScene = { scene in
+            XCTAssertEqual(scene.origin, center)
+            if scene.radiusM == 1500 && !seenBrowse { seenBrowse = true; browsing.fulfill() }
+        }
+        store.update(latitudeDeg: 40, longitudeDeg: -73)
+        store.setBrowseFocus(focus)
+        await fulfillment(of: [browsing], timeout: 3)
+        let following = expectation(description: "Recenter restores the riding window without a new fix")
+        var seenFollowing = false
+        store.onScene = { scene in
+            XCTAssertEqual(scene.origin, center)
+            XCTAssertEqual(scene.radiusM, SurroundingMapStore.ridingRadiusM)
+            if !seenFollowing { seenFollowing = true; following.fulfill() }
+        }
+        store.setBrowseFocus(nil)
+        await fulfillment(of: [following], timeout: 3)
+        store.reset()
+    }
+
     func testOnlineFailureOutsideBundledCoverageDoesNotClaimOfflineCoverage() async throws {
         let root = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -271,7 +302,7 @@ final class SurroundingMapStoreTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let loader = MapTileTestLoader()
         let cache = MapTileCache(root: root, loader: { try await loader.load($0) })
-        for tile in try MapTilePlanner.aroundGCJ02(latitudeDeg: 40, longitudeDeg: -73, radiusM: 500) {
+        for tile in try MapTilePlanner.aroundGCJ02(latitudeDeg: 40, longitudeDeg: -73, radiusM: Double(SurroundingMapStore.ridingRadiusM)) {
             _ = try await cache.fetch(tile, refresh: true)
         }
         let cachedRequestCount = await loader.calls
@@ -295,7 +326,7 @@ final class SurroundingMapStoreTests: XCTestCase {
         let root = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let cache = MapTileCache(root: root, loader: { try mapTileTestData($0) })
-        for tile in try MapTilePlanner.aroundGCJ02(latitudeDeg: 40, longitudeDeg: -73, radiusM: 500) {
+        for tile in try MapTilePlanner.aroundGCJ02(latitudeDeg: 40, longitudeDeg: -73, radiusM: Double(SurroundingMapStore.ridingRadiusM)) {
             _ = try await cache.fetch(tile, refresh: true)
             let path = root.appendingPathComponent("tiles").appendingPathComponent(tile.filename).path
             try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-8 * 24 * 60 * 60)],

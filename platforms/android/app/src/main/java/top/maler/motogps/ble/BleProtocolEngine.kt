@@ -66,6 +66,45 @@ class BleProtocolEngine(
     private var sessionId = 0L
     private var peerCapabilities = 0L
     var displayPageOrder = 57
+    val supportsSettings get() = peerCapabilities and (1L shl 11) != 0L
+    private var settings = 70 to 2257
+    private var settingsDirty = true
+    private var camera: top.maler.motogps.camera.CameraStatus? = null
+    private var artwork: Pair<Long, ByteArray>? = null
+    private var nextRow = 0
+
+    fun setSettings(brightness: Int, order: Int) {
+        settings = brightness to order; settingsDirty = true
+        flushSettings()
+    }
+    private fun flushSettings() {
+        val sender = codec ?: return
+        if (protocolReady && supportsSettings && settingsDirty) {
+            settingsDirty = false
+            send(sender.encodeSettings(settings.first, settings.second))
+        }
+    }
+    fun setCamera(value: top.maler.motogps.camera.CameraStatus) {
+        camera = value
+        val sender = codec ?: return
+        if (protocolReady && peerCapabilities and (1L shl 10) != 0L) send(sender.encodeCamera(value,peerCapabilities))
+    }
+    fun setArtwork(token: Long, pixels: ByteArray) {
+        if (artwork?.first == token && artwork?.second?.contentEquals(pixels) == true) return
+        artwork = token to pixels; nextRow = 0
+        flushArtwork()
+    }
+    private fun flushArtwork() {
+        val sender = codec ?: return
+        val (token, bytes) = artwork ?: return
+        if (!protocolReady || nextRow >= 40 || pendingMediaState?.trackToken != token ||
+            peerCapabilities and (1L shl 12) == 0L || outbound.isNotEmpty() || writeInFlight) return
+        val start = nextRow
+        val rows = if (sender.maximumFrameSize < 64) 1 else 8
+        nextRow = if (bytes.isEmpty()) 40 else minOf(40, start + rows)
+        val pixels = if (bytes.isEmpty()) bytes else bytes.copyOfRange(start * 80, nextRow * 80)
+        send(sender.encodeArtwork(token, start, pixels))
+    }
     val supportsDisplayPageOrder: Boolean
         get() = peerCapabilities and BleHandshakeGate.CAPABILITY_DISPLAY_PAGE_ORDER != 0L
     private val heartbeatClock = BleSessionHeartbeatClock()
@@ -134,6 +173,8 @@ class BleProtocolEngine(
         codec = null
         handshake = null
         protocolReady = false
+        settingsDirty = true
+        nextRow = 0
         peerCapabilities = 0
         lastValidDeviceFrameAtMs = 0
         deviceHeartbeatTimeoutMs = 5_000
@@ -169,6 +210,7 @@ class BleProtocolEngine(
             return
         }
         flushWrites()
+        flushArtwork()
     }
 
     fun onNotification(frame: ByteArray) {
@@ -293,8 +335,11 @@ class BleProtocolEngine(
                     startHeartbeat()
                     onProtocolReady?.invoke()
                     pendingNavigationState?.let { sendNavigationSnapshot(it) }
+                    flushSettings()
                     flushPendingMediaState()
+                    camera?.let(::setCamera)
                     flushPendingMapScene()
+                    flushArtwork()
                 }
             }
         } catch (error: Exception) {
@@ -344,6 +389,8 @@ class BleProtocolEngine(
         if (outbound.size + frames.size > BleOutboundBatch.QUEUE_CAPACITY) {
             // Keep the newest complete state instead of growing without bound.
             outbound.clear()
+            settingsDirty = true
+            nextRow = 0
             lastRouteGeometrySignature = null
             mapSceneDelivery.queueWasDiscarded()
             mapSceneFinalFrame = null
@@ -502,8 +549,10 @@ class BleProtocolEngine(
                         return@launch
                     }
                     send(codec.encodeHeartbeat(sessionId, elapsed,
-                        if (supportsDisplayPageOrder) displayPageOrder else -1))
+                        if (supportsDisplayPageOrder && !supportsSettings) displayPageOrder else -1))
+                    flushSettings()
                     flushPendingMapScene()
+                    flushArtwork()
                 } catch (error: Exception) {
                     fail(error.message ?: "心跳编码失败")
                     return@launch

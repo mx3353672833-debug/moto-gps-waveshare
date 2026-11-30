@@ -424,6 +424,13 @@ final class SurroundingMapStore: ObservableObject {
     private var generation: UInt64 = 0
     private var downloadGeneration: UInt64 = 0
     private var revision: UInt32 = 0
+    static let ridingRadiusM: UInt16 = 1_000
+    private var rider: OfflineMapPointE6?
+    private var routeAhead: OfflineMapPointE6?
+    private var browseFocus: OfflineMapPointE6?
+    private var lastAhead: OfflineMapPointE6?
+    private var lastBrowse: OfflineMapPointE6?
+    private var ridingWindow: OfflineMapSceneWindow?
     private var lastOrigin: OfflineMapPointE6?
     private var retryAfter: Date?
     private var activeDownloadID: String?
@@ -446,26 +453,86 @@ final class SurroundingMapStore: ObservableObject {
         downloadTask?.cancel()
     }
 
-    func update(latitudeDeg: Double, longitudeDeg: Double) {
+    func update(latitudeDeg: Double, longitudeDeg: Double, routePoints: [OfflineMapPointE6] = []) {
         guard latitudeDeg.isFinite, longitudeDeg.isFinite,
               (-85.0 ... 85.0).contains(latitudeDeg), (-180.0 ... 180.0).contains(longitudeDeg)
         else { return }
         let origin = OfflineMapPointE6(latitudeE6: Int32((latitudeDeg * 1_000_000).rounded()),
-                                     longitudeE6: Int32((longitudeDeg * 1_000_000).rounded()))
-        if let lastOrigin, Self.distance(lastOrigin, origin) < 100,
+                                      longitudeE6: Int32((longitudeDeg * 1_000_000).rounded()))
+        rider = origin
+        routeAhead = Self.aheadPoint(on: routePoints, from: origin)
+        if let browseFocus, Self.distance(origin, browseFocus) > 1300 { self.browseFocus = nil }
+        load(around: origin)
+    }
+
+    func setBrowseFocus(_ focus: OfflineMapPointE6?) {
+        guard let rider else { return }
+        if let focus {
+            guard abs(Int64(focus.latitudeE6)) <= 85_000_000,
+                  abs(Int64(focus.longitudeE6)) <= 180_000_000,
+                  Self.distance(rider, focus) <= 1300 else { return }
+        }
+        browseFocus = focus
+        load(around: rider)
+    }
+
+    // Use the route's forward vertices, including bends. The first vertex can
+    // be just behind the rider. Interpolate over long straight segments.
+    static func aheadPoint(on route: [OfflineMapPointE6], from origin: OfflineMapPointE6) -> OfflineMapPointE6? {
+        guard route.count >= 2 else { return nil }
+        var previous = route[0]
+        var remaining = 500.0 + min(55, distance(origin, previous))
+        for point in route.dropFirst() {
+            let length = distance(previous, point)
+            if length >= remaining {
+                let t = remaining / length
+                let north = (Double(point.latitudeE6) - Double(previous.latitudeE6)) * t
+                let east = (Double(point.longitudeE6) - Double(previous.longitudeE6)) * t
+                return OfflineMapPointE6(latitudeE6: previous.latitudeE6 + Int32(north.rounded()),
+                                         longitudeE6: previous.longitudeE6 + Int32(east.rounded()))
+            }
+            remaining -= length
+            previous = point
+        }
+        return previous
+    }
+
+    private static func nearby(_ a: OfflineMapPointE6?, _ b: OfflineMapPointE6?, within metres: Double) -> Bool {
+        if let a, let b { return distance(a, b) < metres }
+        return a == b
+    }
+
+    private func load(around origin: OfflineMapPointE6) {
+        let ahead = routeAhead, focus = browseFocus
+        if Self.nearby(lastOrigin, origin, within: 100),
+           Self.nearby(lastAhead, ahead, within: 140), Self.nearby(lastBrowse, focus, within: 100),
            retryAfter.map({ Date() < $0 }) ?? true { return }
+        let anchors = [ahead, focus].compactMap { $0 }.filter { Self.distance(origin, $0) > 120 }
+        let extent = UInt16(min(1500, max(Double(Self.ridingRadiusM), focus.map { Self.distance(origin, $0) + 350 } ?? 0)).rounded())
         let tiles: [MapTileID]
         do {
-            tiles = Array(Set(try MapTilePlanner.aroundGCJ02(latitudeDeg: latitudeDeg,
-                                                           longitudeDeg: longitudeDeg, radiusM: 500)))
-            guard !tiles.isEmpty, tiles.count <= 64, tiles.allSatisfy(\.isValid) else {
-                throw SurroundingMapError.invalidTile
+            func tilesAt(_ point: OfflineMapPointE6, radius: Double) throws -> [MapTileID] {
+                try MapTilePlanner.aroundGCJ02(latitudeDeg: Double(point.latitudeE6) / 1_000_000,
+                                              longitudeDeg: Double(point.longitudeE6) / 1_000_000,
+                                              radiusM: radius)
             }
+            // Fetch the rider's tile and the inspected junction before the
+            // wider surround; a pan needn't wait behind distant neighbourhoods.
+            var ordered = try tilesAt(origin, radius: 1)
+            for anchor in [focus, ahead].compactMap({ $0 }) {
+                ordered += try tilesAt(anchor, radius: 350)
+            }
+            ordered += try tilesAt(origin, radius: Double(Self.ridingRadiusM))
+            var seen = Set<MapTileID>()
+            tiles = Array(ordered.filter { seen.insert($0).inserted }.prefix(64))
+            guard !tiles.isEmpty, tiles.allSatisfy(\.isValid) else { throw SurroundingMapError.invalidTile }
         } catch {
             statusText = "此位置暂时没有周边地图"
             return
         }
         lastOrigin = origin
+        lastAhead = ahead
+        lastBrowse = focus
         retryAfter = nil
         generation &+= 1
         let current = generation
@@ -480,12 +547,13 @@ final class SurroundingMapStore: ObservableObject {
                 if documents[tile] == nil || !fresh { needsRefresh.append(tile) }
             }
             guard !Task.isCancelled, self.generation == current else { return }
-            self.emit(documents: Array(documents.values), origin: origin,
-                      includeFallback: documents.count != tiles.count)
+            _ = await self.emit(documents: documents, origin: origin, radius: extent, anchors: anchors,
+                                includeFallback: documents.count != tiles.count, generation: current)
+            guard !Task.isCancelled, self.generation == current else { return }
             self.statusText = documents.count == tiles.count
                 ? "正在更新 · 已缓存周边地图" : "正在加载在线周边地图"
             var failed = false
-            // A small viewport normally touches 4–9 tiles. Bounded concurrency
+            // Bounded tile concurrency
             // keeps navigation and user-initiated downloads responsive.
             for start in stride(from: 0, to: needsRefresh.count, by: 4) {
                 guard !Task.isCancelled, self.generation == current else { return }
@@ -503,10 +571,16 @@ final class SurroundingMapStore: ObservableObject {
                 for (tile, result) in results {
                     if let result { documents[tile] = result } else { failed = true }
                 }
+                if start == 0 && needsRefresh.count > 4 && results.contains(where: { $0.1 != nil }) {
+                    _ = await self.emit(documents: documents, origin: origin, radius: extent, anchors: anchors,
+                                        includeFallback: true, generation: current)
+                }
             }
             guard !Task.isCancelled, self.generation == current else { return }
             let complete = documents.count == tiles.count
-            let hasOfflineGeometry = self.emit(documents: Array(documents.values), origin: origin, includeFallback: !complete)
+            let hasOfflineGeometry = await self.emit(documents: documents, origin: origin, radius: extent,
+                                                     anchors: anchors, includeFallback: !complete, generation: current)
+            guard !Task.isCancelled, self.generation == current else { return }
             if !failed && complete {
                 self.statusText = needsRefresh.isEmpty ? "周边地图已就绪 · 使用缓存" : "在线周边地图"
                 self.retryAfter = Date().addingTimeInterval(24 * 60 * 60)
@@ -530,6 +604,12 @@ final class SurroundingMapStore: ObservableObject {
         sceneTask?.cancel()
         sceneTask = nil
         lastOrigin = nil
+        lastAhead = nil
+        lastBrowse = nil
+        ridingWindow = nil
+        rider = nil
+        routeAhead = nil
+        browseFocus = nil
         retryAfter = nil
         statusText = "在线地图优先，离线地图备用"
     }
@@ -630,40 +710,51 @@ final class SurroundingMapStore: ObservableObject {
         let points: [OfflineMapPointE6]
     }
 
-    @discardableResult
-    private func emit(documents: [MapTileDocument], origin: OfflineMapPointE6, includeFallback: Bool) -> Bool {
-        var roads: [OfflineMapRoad] = []
-        var buildings: [OfflineMapBuilding] = []
-        var roadKeys: Set<RoadKey> = []
-        var buildingKeys: Set<RoadKey> = []
-        let backup = includeFallback ? fallback?.query(around: origin, radiusM: 500, revision: 0) : nil
-        for road in documents.flatMap(\.roads) + (backup?.roads ?? []) {
-            if roadKeys.insert(RoadKey(id: road.osmWayID, kind: road.roadClass, points: road.points)).inserted {
-                roads.append(road)
-            }
-        }
-        for building in documents.flatMap(\.buildings) + (backup?.buildings ?? []) {
-            if buildingKeys.insert(RoadKey(id: building.osmWayID, kind: building.buildingClass, points: building.points)).inserted {
-                buildings.append(building)
-            }
-        }
+    private func emit(documents: [MapTileID: MapTileDocument], origin: OfflineMapPointE6,
+                      radius: UInt16, anchors: [OfflineMapPointE6], includeFallback: Bool,
+                      generation request: UInt64) async -> Bool {
+        guard request == generation, !Task.isCancelled else { return false }
         revision &+= 1
         if revision == 0 { revision = 1 }
-        let document = OfflineMapSceneDocument(schemaVersion: 1, coordinateSystem: "GCJ-02",
-                                              sceneRevision: revision, viewOrigin: origin, radiusM: 500,
-                                              roads: roads, buildings: buildings,
-                                              source: OfflineMapSource(provider: "map-tiles", licence: "ODbL-1.0",
-                                                                       attributionURL: "https://www.openstreetmap.org/copyright",
-                                                                       retrievedAt: "", bboxWGS84: nil))
-        let window = InMemoryOfflineMapSceneIndex(document: document).query(around: origin, radiusM: 500, revision: revision)
+        let currentRevision = revision
+        let index = includeFallback ? fallback : nil
+        // Keep the latest known rider streets available while fetching a new
+        // browse tile, even if the tile cache was evicted or is still empty.
+        let retained = (browseFocus != nil || includeFallback) && Self.nearby(ridingWindow?.origin, origin, within: 200)
+            ? ridingWindow : nil
+        let window = await Task.detached(priority: .userInitiated) {
+            let backup = index?.query(around: origin, radiusM: radius, revision: 0, priorities: anchors)
+            // Deterministic tile order keeps equally ranked features stable
+            // when the same cached tiles finish in a different order.
+            let sorted = documents.values.sorted { $0.tile.filename < $1.tile.filename }
+            var roadKeys = Set<RoadKey>(), buildingKeys = Set<RoadKey>()
+            let roads = (sorted.flatMap(\.roads) + (backup?.roads ?? []) + (retained?.roads ?? [])).filter { road in
+                roadKeys.insert(RoadKey(id: road.osmWayID, kind: road.roadClass, points: road.points)).inserted
+            }
+            let buildings = (sorted.flatMap(\.buildings) + (backup?.buildings ?? []) + (retained?.buildings ?? [])).filter { building in
+                buildingKeys.insert(RoadKey(id: building.osmWayID, kind: building.buildingClass,
+                                            points: building.points)).inserted
+            }
+            let document = OfflineMapSceneDocument(schemaVersion: 1, coordinateSystem: "GCJ-02",
+                sceneRevision: currentRevision, viewOrigin: origin, radiusM: radius,
+                roads: roads, buildings: buildings,
+                source: OfflineMapSource(provider: "map-tiles", licence: "ODbL-1.0",
+                                         attributionURL: "https://www.openstreetmap.org/copyright",
+                                         retrievedAt: "", bboxWGS84: nil))
+            return InMemoryOfflineMapSceneIndex(document: document).query(around: origin, radiusM: radius,
+                revision: currentRevision, priorities: anchors)
+        }.value
+        guard request == generation, !Task.isCancelled else { return false }
+        let hasGeometry = !window.roads.isEmpty || !window.buildings.isEmpty
+        if browseFocus == nil && (hasGeometry || !includeFallback) { ridingWindow = window }
         onScene?(window)
-        return !window.roads.isEmpty || !window.buildings.isEmpty
+        return hasGeometry
     }
 
     private static func distance(_ first: OfflineMapPointE6, _ second: OfflineMapPointE6) -> Double {
         let latitude = Double(second.latitudeE6) / 1_000_000 * .pi / 180
-        return hypot(Double(first.latitudeE6 - second.latitudeE6) * 0.111195,
-                     Double(first.longitudeE6 - second.longitudeE6) * 0.111195 * cos(latitude))
+        return hypot((Double(first.latitudeE6) - Double(second.latitudeE6)) * 0.111195,
+                     (Double(first.longitudeE6) - Double(second.longitudeE6)) * 0.111195 * cos(latitude))
     }
 
     private static func httpLoader(baseURL: URL) -> MapTileCache.Loader {

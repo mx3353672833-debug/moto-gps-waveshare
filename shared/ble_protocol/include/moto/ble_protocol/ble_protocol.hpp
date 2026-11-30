@@ -48,6 +48,7 @@ constexpr std::size_t kDefaultMaxMessageSize = 4'096;
 // display window, not the phone's complete provider route.
 constexpr std::size_t kMaxRoutePointsPerChunk = 24;
 constexpr std::size_t kMaxTrafficSegments = 64;
+constexpr std::size_t kMaxCameraNameBytes = 31;
 // One replaceable, rider-centred minimap window.  The complete Jinan database
 // remains on the phone; these limits bound ESP32 RAM and LVGL object counts.
 constexpr std::size_t kMaxMapSceneRoads = 24;
@@ -116,6 +117,9 @@ enum class MessageType : std::uint8_t {
   TrafficDeviation = 0x12,
   MediaState = 0x13,
   MapScene = 0x14,
+  ActionCameraState = 0x15,
+  DisplaySettings = 0x16,
+  MediaArtwork = 0x17,
   DeviceCommand = 0x20,
 };
 
@@ -274,7 +278,14 @@ enum Capability : std::uint32_t {
   CapabilityCommandAck = 1U << 6U,
   CapabilityMapScene = 1U << 7U,
   CapabilityDisplayPageOrder = 1U << 8U,
+  CapabilityMapBrowse = 1U << 9U,
+  CapabilityActionCamera = 1U << 10U,
+  CapabilityDisplaySettings = 1U << 11U,
+  CapabilityMediaArtwork = 1U << 12U,
+  CapabilityCameraPreRecording = 1U << 13U,
 };
+
+constexpr std::uint32_t kCapActionCamera = CapabilityActionCamera;
 
 struct ConnectionStatus {
   EndpointRole role = EndpointRole::Phone;
@@ -375,6 +386,7 @@ enum class DisplayPage : std::uint8_t {
   Speed = 1,
   Compass = 2,
   Music = 3,
+  Camera = 4,
 };
 
 enum NavigationFlag : std::uint16_t {
@@ -499,6 +511,67 @@ struct MediaState {
   bool operator==(const MediaState& rhs) const noexcept;
 };
 
+// Navigation is always first. Up to four three-bit slots contain page IDs
+// 1...4; zero terminates the list. A zero order selects only navigation.
+struct DisplaySettings {
+  std::uint8_t brightness_percent = 80;
+  std::uint16_t page_order = 1U | (2U << 3U) | (3U << 6U) | (4U << 9U);
+  bool operator==(const DisplaySettings &rhs) const noexcept {
+    return brightness_percent == rhs.brightness_percent && page_order == rhs.page_order;
+  }
+};
+
+constexpr std::size_t kArtworkSide = 40;
+constexpr std::size_t kArtworkRowBytes = kArtworkSide * 2;
+constexpr std::size_t kArtworkMaxChunkRows = 8;
+
+struct MediaArtwork {
+  std::uint32_t track_token = 0;
+  std::uint8_t first_row = 0;
+  Bytes pixels;  // RGB565 little endian. Empty row zero clears the cover.
+  bool operator==(const MediaArtwork &rhs) const noexcept {
+    return track_token == rhs.track_token && first_row == rhs.first_row && pixels == rhs.pixels;
+  }
+};
+
+enum class CameraBrand : std::uint8_t {
+  Unknown = 0,
+  Dji = 1,
+  Insta360 = 2,
+};
+
+enum class CameraRecordingState : std::uint8_t {
+  Disconnected = 0,
+  Connecting = 1,
+  Unavailable = 2,
+  Idle = 3,
+  Recording = 4,
+  Starting = 5,
+  Stopping = 6,
+  IdleCommandFailed = 7,
+  RecordingCommandFailed = 8,
+  StatusUnknown = 9,
+  IdleFromCommand = 10,
+  RecordingFromCommand = 11,
+  PreRecording = 12,
+};
+
+constexpr std::uint8_t kUnknownCameraBatteryPercent = 0xFFU;
+constexpr std::uint32_t kUnknownCameraElapsedSeconds = 0xFFFF'FFFFU;
+
+// The phone publishes confirmed recording state and telemetry. A command
+// acknowledgement alone does not change the reported recording state.
+struct ActionCameraState {
+  CameraBrand brand = CameraBrand::Unknown;
+  CameraRecordingState state = CameraRecordingState::Disconnected;
+  std::uint8_t battery_percent = kUnknownCameraBatteryPercent;
+  std::uint32_t elapsed_s = kUnknownCameraElapsedSeconds;
+  std::uint32_t camera_token = 0;  // Identifies the phone's current camera session.
+  std::string camera_name;
+
+  bool operator==(const ActionCameraState& rhs) const noexcept;
+};
+
 // A low-frequency, atomically replaceable GTA-style local map window.  Points
 // use GCJ-02 so they align with the AMap route already rendered by the device.
 // The phone clips and simplifies its offline database before encoding this
@@ -556,6 +629,10 @@ enum class DeviceCommandKind : std::uint8_t {
   MusicTogglePlayback = 17,
   MusicNext = 18,
   MusicLike = 19,
+  MapBrowse = 20,
+  MapFollow = 21,
+  CameraStartRecording = 22,
+  CameraStopRecording = 23,
 };
 
 constexpr std::uint16_t kUnknownTouchCoordinate = 0xFFFFU;
@@ -567,6 +644,8 @@ struct DeviceCommand {
   std::uint16_t x = kUnknownTouchCoordinate;
   std::uint16_t y = kUnknownTouchCoordinate;
   std::uint32_t event_time_ms = 0;
+  GeoPointE6 browse_focus{};  // GCJ-02, appended only for MapBrowse.
+  std::uint32_t camera_token = 0;  // Appended only for camera start/stop.
 
   bool operator==(const DeviceCommand& rhs) const noexcept;
 };
@@ -579,6 +658,9 @@ using Message = std::variant<ConnectionStatus,
                              TrafficDeviation,
                              MediaState,
                              MapScene,
+                             ActionCameraState,
+                             DisplaySettings,
+                             MediaArtwork,
                              DeviceCommand>;
 
 using MessageResult = Result<Message>;

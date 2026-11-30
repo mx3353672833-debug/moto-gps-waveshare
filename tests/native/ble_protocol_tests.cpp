@@ -570,6 +570,20 @@ void test_validation_failures() {
   overlap.segments[1].start_offset_m = 849;
   CHECK(encode_message(Message{overlap}).error == Error::OutOfRange);
 
+  DeviceCommand browse = command_fixture();
+  browse.kind = DeviceCommandKind::MapBrowse;
+  browse.browse_focus = {36'650'000, 117'000'000};
+  auto payload = encode_or_fail(Message{browse});
+  CHECK(payload.size() == 21);
+  CHECK(decode_message(MessageType::DeviceCommand, ByteView(payload)).value == Message{browse});
+  payload.pop_back();
+  CHECK(!decode_message(MessageType::DeviceCommand, ByteView(payload)).ok());
+  browse.browse_focus.latitude_e6 = 100'000'000;
+  CHECK(!encode_message(Message{browse}).ok());
+  browse.kind = DeviceCommandKind::MapFollow;
+  browse.browse_focus = {};
+  CHECK(encode_or_fail(Message{browse}).size() == 13);
+
   DeviceCommand zero_command = command_fixture();
   zero_command.command_id = 0;
   CHECK(encode_message(Message{zero_command}).error == Error::OutOfRange);
@@ -586,6 +600,92 @@ void test_validation_failures() {
                          20).error == Error::SequenceZero);
   CHECK(fragment_message(MessageType::Heartbeat, 1, ByteView(trailing),
                          kFrameOverhead).error == Error::InvalidArgument);
+}
+
+void test_display_settings_and_artwork() {
+  NavigationSnapshot from_camera;
+  from_camera.display_page = DisplayPage::Camera;
+  const auto camera_snapshot = encode_message(Message{from_camera});
+  CHECK(camera_snapshot.ok());
+  CHECK(decode_message(MessageType::NavigationSnapshot, ByteView(camera_snapshot.value)).value == Message{from_camera});
+  const DisplaySettings settings{65, 4 | (1 << 3) | (3 << 6)};
+  const Bytes expected{1, 65, 0xcc, 0};
+  CHECK(encode_message(Message{settings}).value == expected);
+  CHECK(decode_message(MessageType::DisplaySettings, ByteView(expected)).value == Message{settings});
+  CHECK(!encode_message(Message{DisplaySettings{0, 0}}).ok());
+  CHECK(!encode_message(Message{DisplaySettings{20, 9}}).ok()); // duplicate
+  CHECK(!encode_message(Message{DisplaySettings{20, 8}}).ok()); // missing first page
+  MediaArtwork cover{173, 32, Bytes(kArtworkMaxChunkRows * kArtworkRowBytes, 0x7c)};
+  CHECK(decode_message(MessageType::MediaArtwork, ByteView(encode_message(Message{cover}).value)).value == Message{cover});
+  cover.first_row = 33;
+  CHECK(!encode_message(Message{cover}).ok());
+  cover.first_row = 0;
+  cover.pixels.resize(79);
+  CHECK(!encode_message(Message{cover}).ok());
+  cover.pixels.clear();
+  CHECK(encode_message(Message{cover}).ok());
+}
+
+void test_action_camera_state_and_commands() {
+  const ActionCameraState disconnected;
+  const auto disconnected_payload = encode_or_fail(Message{disconnected});
+  CHECK(decode_message(MessageType::ActionCameraState,
+                       ByteView(disconnected_payload)).value ==
+        Message{disconnected});
+
+  ActionCameraState camera{CameraBrand::Insta360, CameraRecordingState::Recording,
+                           84, 93, 0x12345678U, "X5"};
+  const auto payload = encode_or_fail(Message{camera});
+  const Bytes expected{1, 2, 4, 84, 93, 0, 0, 0,
+                       0x78, 0x56, 0x34, 0x12, 2, 'X', '5'};
+  CHECK(message_type(Message{camera}) == MessageType::ActionCameraState);
+  CHECK(payload == expected);
+  CHECK(decode_message(MessageType::ActionCameraState, ByteView(payload)).value ==
+        Message{camera});
+  CHECK(decode_message(MessageType::ActionCameraState,
+                       {payload.data(), payload.size() - 1}).error ==
+        Error::TruncatedPayload);
+
+  auto pre = camera;
+  pre.state = CameraRecordingState::PreRecording;
+  CHECK(decode_message(MessageType::ActionCameraState, ByteView(encode_message(Message{pre}).value)).value == Message{pre});
+  camera.battery_percent = 101;
+  CHECK(encode_message(Message{camera}).error == Error::OutOfRange);
+  camera.battery_percent = kUnknownCameraBatteryPercent;
+  camera.elapsed_s = kUnknownCameraElapsedSeconds;
+  camera.state = CameraRecordingState::StatusUnknown;
+  CHECK(encode_message(Message{camera}).ok());
+  camera.state = CameraRecordingState::RecordingFromCommand;
+  const auto last_command = encode_or_fail(Message{camera});
+  CHECK(decode_message(MessageType::ActionCameraState,
+                       ByteView(last_command)).value == Message{camera});
+  camera.camera_token = 0;
+  CHECK(encode_message(Message{camera}).error == Error::OutOfRange);
+  camera.state = CameraRecordingState::Connecting;
+  CHECK(encode_message(Message{camera}).ok());
+  camera.brand = CameraBrand::Unknown;
+  CHECK(encode_message(Message{camera}).error == Error::OutOfRange);
+
+  DeviceCommand command;
+  command.page = DisplayPage::Camera;
+  command.command_id = 3;
+  command.camera_token = 0x12345678U;
+  for (const auto kind : {DeviceCommandKind::CameraStartRecording,
+                         DeviceCommandKind::CameraStopRecording}) {
+    command.kind = kind;
+    auto command_payload = encode_or_fail(Message{command});
+    CHECK(command_payload.size() == 17);
+    CHECK(decode_message(MessageType::DeviceCommand,
+                         ByteView(command_payload)).value == Message{command});
+    command_payload.pop_back();
+    CHECK(decode_message(MessageType::DeviceCommand,
+                         ByteView(command_payload)).error == Error::TruncatedPayload);
+  }
+  command.page = DisplayPage::Music;
+  CHECK(encode_message(Message{command}).error == Error::OutOfRange);
+  command.page = DisplayPage::Camera;
+  command.camera_token = 0;
+  CHECK(encode_message(Message{command}).error == Error::OutOfRange);
 }
 
 void test_link_watchdog() {
@@ -613,6 +713,8 @@ int main(int argc, char** argv) {
   test_uuid_contract();
   test_crc_and_sequence_primitives();
   test_all_message_round_trips();
+  test_display_settings_and_artwork();
+  test_action_camera_state_and_commands();
   test_golden_vectors();
   test_fragmentation_and_reassembly();
   test_full_map_scene_budget_and_reassembly();

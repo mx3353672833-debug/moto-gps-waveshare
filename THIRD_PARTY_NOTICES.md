@@ -42,3 +42,7 @@ MOTO GPS 是独立开发项目，不代表 Waveshare、Garmin、Apple 或高德�
 Waveshare、Quectel、华夏彩光、连接器与其他器件厂商的资料，以及带原发布者标识的参考图，
 版权和使用条件由各原发布者保留。仓库提供这些材料用于理解设计依据，根目录许可不重新授权这些材料。
 第三方符号、封装及其派生内容继续保留原有声明；其余项目原创电路、机械脚本和设计文档沿用项目许可。
+
+## 运动相机产品图片
+
+Glimpse 使用厂商的产品照片帮助辨认机型。DJI Osmo Action 4 的斜侧面图取自 [DJI 官方商店](https://us.store.dji.com/products/osmo-action-4)。Insta360 X4 的正面和背面图取自 [Insta360 官方商店](https://store.insta360.com/product/x4)。两组图片均经过裁切和排版，图片与产品商标归各自权利人所有。

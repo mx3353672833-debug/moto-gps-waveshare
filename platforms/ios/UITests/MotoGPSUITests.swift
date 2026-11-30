@@ -22,7 +22,7 @@ final class MotoGPSUITests: XCTestCase {
         city.tap()
         XCTAssertTrue(app.buttons["map-city-start-download"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["map-city-start-download"].isEnabled)
-        keepScreenshot(of: app, named: "MOTO GPS Shanghai offline coverage")
+        keepScreenshot(of: app, named: "Glimpse Shanghai offline coverage")
     }
 
     func testMapDownloadsExposeCitySearchAndReturnHome() throws {
@@ -34,7 +34,7 @@ final class MotoGPSUITests: XCTestCase {
         maps.tap()
         XCTAssertTrue(app.descendants(matching: .any)["map-downloads-sheet"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.staticTexts["自动加载周边地图"].exists)
-        keepScreenshot(of: app, named: "MOTO GPS map downloads")
+        keepScreenshot(of: app, named: "Glimpse map downloads")
         app.buttons["map-download-city"].tap()
         XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 3))
         XCTAssertTrue(app.staticTexts["添加常用城市"].exists)
@@ -65,26 +65,29 @@ final class MotoGPSUITests: XCTestCase {
         ))
     }
 
-    func testDeviceDetailsPreserveDestinationSearch() throws {
+    func testDeviceDetailsOpenFromHomeAndReturn() throws {
         let app = XCUIApplication()
+        app.launchArguments = ["--moto-ui-offline"]
         app.launch()
 
         let search = app.textFields["destination-search-field"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
-        search.tap()
-        let query = "奥体中心"
-        search.typeText(query)
 
+        // The display lives on the home stage; search hides it so the
+        // keyboard and results get the whole screen.
         let detailsButton = app.buttons["device-details-button"]
         XCTAssertTrue(detailsButton.waitForExistence(timeout: 3))
+        XCTAssertEqual(detailsButton.value as? String, "未连接")
         detailsButton.tap()
 
         let sheet = app.descendants(matching: .any)["device-details-sheet"]
         XCTAssertTrue(sheet.waitForExistence(timeout: 3))
-        keepScreenshot(of: app, named: "MOTO GPS device details")
+        let connection = app.buttons["device-connection-action"]
+        XCTAssertTrue(connection.waitForExistence(timeout: 3))
+        XCTAssertEqual(connection.label, "连接圆屏")
+        XCTAssertFalse(app.staticTexts["蓝牙协议"].exists)
+        keepScreenshot(of: app, named: "Glimpse device details")
 
-        // Device availability varies on the simulator. Inspecting the sheet
-        // must preserve the search independently of its current BLE state.
         let done = app.buttons["device-details-done"]
         XCTAssertTrue(done.waitForExistence(timeout: 3))
         done.tap()
@@ -95,21 +98,86 @@ final class MotoGPSUITests: XCTestCase {
         )
         XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 3), .completed)
         XCTAssertTrue(search.waitForExistence(timeout: 3))
-        XCTAssertEqual(search.value as? String, query)
+        XCTAssertTrue(search.isHittable)
         XCTAssertFalse(app.descendants(matching: .any)["route-preview-map"].exists)
+    }
+
+    func testSearchModeHidesStageAndCancelReturnsHome() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--moto-ui-offline"]
+        app.launch()
+
+        let search = app.textFields["destination-search-field"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["device-details-button"].exists)
+        search.tap()
+        search.typeText("奥体")
+
+        let cancel = app.buttons["search-cancel-button"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["device-details-button"].exists)
+        cancel.tap()
+
+        XCTAssertTrue(app.buttons["device-details-button"].waitForExistence(timeout: 3))
+        XCTAssertNotEqual(search.value as? String, "奥体")
+    }
+
+    /// Offline twin of the live route tests: the DEBUG fixture opens the
+    /// route page on the checked-in OSM demo route, no gateway needed.
+    private func launchFixtureRoute(resetLocation: Bool = false) -> XCUIApplication {
+        let app = XCUIApplication()
+        // A denied permission left by an earlier run would correctly block
+        // navigation; start from "not determined" so the flow is testable.
+        if resetLocation { app.resetAuthorizationStatus(for: .location) }
+        app.launchArguments = [
+            "--moto-ui-offline", "--moto-ui-fixture-route",
+            "-MotoGPS.GatewayBaseURL.v1", "https://gateway.moto.test/api/",
+        ]
+        app.launch()
+        return app
+    }
+
+    func testFixtureRoutePreviewBackReturnsHome() throws {
+        let app = launchFixtureRoute()
+        XCTAssertTrue(app.buttons["route-option-0"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["primary-navigation-action"].isEnabled)
+        try tapSystemBack(in: app)
+        XCTAssertTrue(app.textFields["destination-search-field"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["最近搜索"].exists)
+        XCTAssertFalse(app.buttons["route-option-0"].exists)
+    }
+
+    func testFixtureRouteStartsAndEndsNavigation() throws {
+        addUIInterruptionMonitor(withDescription: "Location permission") { alert in
+            for label in ["使用 App 时允许", "使用App时允许", "Allow While Using App", "允许一次", "Allow Once"] {
+                if alert.buttons[label].exists { alert.buttons[label].tap(); return true }
+            }
+            return false
+        }
+        let app = launchFixtureRoute(resetLocation: true)
+        let start = app.buttons["primary-navigation-action"]
+        XCTAssertTrue(start.waitForExistence(timeout: 8))
+        start.tap()
+        app.tap() // Lets the interruption monitor handle a permission alert.
+        XCTAssertTrue(app.navigationBars["导航中"].waitForExistence(timeout: 8))
+        let end = app.buttons["结束导航"]
+        XCTAssertTrue(end.waitForExistence(timeout: 5))
+        end.tap()
+        XCTAssertTrue(app.textFields["destination-search-field"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.navigationBars["导航中"].exists)
     }
 
     func testNativeHomeLightVisualState() throws {
         try captureHomeVisualState(
             appearance: .light,
-            name: "MOTO GPS native home — light"
+            name: "Glimpse native home — light"
         )
     }
 
     func testNativeHomeDarkVisualState() throws {
         try captureHomeVisualState(
             appearance: .dark,
-            name: "MOTO GPS native home — dark"
+            name: "Glimpse native home — dark"
         )
     }
 
@@ -120,7 +188,7 @@ final class MotoGPSUITests: XCTestCase {
                 "-UIPreferredContentSizeCategoryName",
                 UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue,
             ],
-            name: "MOTO GPS native home — Accessibility XXXL"
+            name: "Glimpse native home — Accessibility XXXL"
         )
     }
 
@@ -182,7 +250,7 @@ final class MotoGPSUITests: XCTestCase {
         let end = app.buttons["结束导航"]
         XCTAssertTrue(end.waitForExistence(timeout: 5))
         XCTAssertTrue(end.isEnabled)
-        keepScreenshot(of: app, named: "MOTO GPS native navigation — selected destination")
+        keepScreenshot(of: app, named: "Glimpse native navigation — selected destination")
         end.tap()
 
         XCTAssertTrue(search.waitForExistence(timeout: 5))
@@ -251,6 +319,7 @@ final class MotoGPSUITests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
 
+        app.buttons["settings-button"].tap()
         let demo = app.buttons["demo-navigation-button"]
         XCTAssertTrue(demo.waitForExistence(timeout: 5))
         demo.tap()
@@ -259,13 +328,14 @@ final class MotoGPSUITests: XCTestCase {
         let end = app.buttons["结束导航"]
         XCTAssertTrue(end.waitForExistence(timeout: 15))
         XCTAssertTrue(end.isEnabled)
-        keepScreenshot(of: app, named: "MOTO GPS native navigation — demo")
+        keepScreenshot(of: app, named: "Glimpse native navigation — demo")
     }
 
     func testEndingDemoNavigationReturnsToHome() throws {
         let app = XCUIApplication()
         app.launch()
 
+        app.buttons["settings-button"].tap()
         let demo = app.buttons["demo-navigation-button"]
         XCTAssertTrue(demo.waitForExistence(timeout: 5))
         demo.tap()
@@ -277,7 +347,7 @@ final class MotoGPSUITests: XCTestCase {
         // Ending navigation must clear the stuck route-preview state and
         // bring the rider back to the destination-search home screen.
         XCTAssertTrue(app.textFields["destination-search-field"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.buttons["demo-navigation-button"].exists)
+        XCTAssertTrue(app.buttons["connect-camera-button"].exists)
         XCTAssertFalse(end.exists)
         XCTAssertFalse(app.staticTexts["正在骑行"].exists)
     }
@@ -303,16 +373,16 @@ final class MotoGPSUITests: XCTestCase {
         XCTAssertTrue(app.buttons["route-option-0"].waitForExistence(timeout: 3))
         sleep(3) // Let MapKit finish its tile and camera transition.
 
-        keepScreenshot(of: app, named: "MOTO GPS route preview — overview")
+        keepScreenshot(of: app, named: "Glimpse route preview — overview")
 
         app.swipeUp()
         sleep(1)
-        keepScreenshot(of: app, named: "MOTO GPS route preview — choices")
+        keepScreenshot(of: app, named: "Glimpse route preview — choices")
 
         if app.buttons["route-option-1"].exists {
             app.buttons["route-option-1"].tap()
             sleep(1)
-            keepScreenshot(of: app, named: "MOTO GPS route preview — alternate selected")
+            keepScreenshot(of: app, named: "Glimpse route preview — alternate selected")
         }
     }
 

@@ -250,6 +250,7 @@ const char* DisplayPageName(nav::DisplayPage page) {
     case nav::DisplayPage::Speed: return "speed";
     case nav::DisplayPage::Compass: return "compass";
     case nav::DisplayPage::Music: return "music";
+    case nav::DisplayPage::Camera: return "camera";
   }
   return "navigation";
 }
@@ -469,6 +470,7 @@ ble::DisplayPage DisplayPageFromName(std::string_view name) {
   if (name == "speed") return ble::DisplayPage::Speed;
   if (name == "compass") return ble::DisplayPage::Compass;
   if (name == "music") return ble::DisplayPage::Music;
+  if (name == "camera") return ble::DisplayPage::Camera;
   return ble::DisplayPage::Navigation;
 }
 
@@ -632,7 +634,9 @@ ble::ConnectionStatus PhoneConnectionStatus(const CodecStorage* storage,
                         ble::CapabilityTraffic | ble::CapabilityMediaState |
                         ble::CapabilityTouchCommands | ble::CapabilityMusicCommands |
                         ble::CapabilityCommandAck | ble::CapabilityMapScene |
-                        ble::CapabilityDisplayPageOrder;
+                        ble::CapabilityDisplayPageOrder | ble::CapabilityDisplaySettings |
+                        ble::CapabilityMediaArtwork | ble::CapabilityActionCamera | ble::CapabilityMapBrowse |
+                        ble::CapabilityCameraPreRecording;
   status.session_id = session_id;
   status.max_frame_size = static_cast<std::uint16_t>(storage->maximum_frame_size);
   status.heartbeat_interval_ms = 1'000;
@@ -651,6 +655,7 @@ constexpr jlong kInboundNavigationSnapshot = 7;
 constexpr jlong kInboundRouteGeometry = 8;
 constexpr jlong kInboundMediaState = 9;
 constexpr jlong kInboundMapScene = 10;
+constexpr jlong kInboundCamera = 11;
 
 jlongArray Inbound(JNIEnv* env, CodecStorage* storage, jbyteArray frame, jlong now_ms) {
   const std::string bytes = Utf8(env, frame);
@@ -697,7 +702,8 @@ jlongArray Inbound(JNIEnv* env, CodecStorage* storage, jbyteArray frame, jlong n
     return LongArray(env, {kInboundDeviceCommand, sequence, ack_requested,
                            static_cast<jlong>(command->kind), command->command_id,
                            static_cast<jlong>(command->page), command->x, command->y,
-                           static_cast<jlong>(command->event_time_ms)});
+                           static_cast<jlong>(command->event_time_ms), static_cast<jlong>(command->camera_token),
+                           command->browse_focus.latitude_e6, command->browse_focus.longitude_e6});
   }
   if (const auto* snapshot = std::get_if<ble::NavigationSnapshot>(&decoded.value)) {
     return LongArray(env, {kInboundNavigationSnapshot, sequence, ack_requested,
@@ -719,6 +725,10 @@ jlongArray Inbound(JNIEnv* env, CodecStorage* storage, jbyteArray frame, jlong n
                            static_cast<jlong>(scene->scene_revision),
                            static_cast<jlong>(scene->roads.size()),
                            static_cast<jlong>(scene->buildings.size())});
+  }
+  if (const auto* camera = std::get_if<ble::ActionCameraState>(&decoded.value)) {
+    return LongArray(env, {kInboundCamera, sequence, ack_requested,
+                           static_cast<jlong>(camera->state), static_cast<jlong>(camera->camera_token)});
   }
   return LongArray(env, {kInboundOther, sequence, ack_requested});
 }
@@ -770,6 +780,7 @@ MOTO_JNI(jbyteArray, navSelectPage)(JNIEnv* env, jclass, jlong handle, jbyteArra
   if (name == "speed") page = nav::DisplayPage::Speed;
   if (name == "compass") page = nav::DisplayPage::Compass;
   if (name == "music") page = nav::DisplayPage::Music;
+  if (name == "camera") page = nav::DisplayPage::Camera;
   return Handle(env, handle, nav::DisplayPageSelected{page});
 }
 
@@ -924,6 +935,34 @@ MOTO_JNI(jobjectArray, bleEncodeHeartbeat)(JNIEnv* env, jclass, jlong handle, jl
   heartbeat.status_flags = display_pages < 0 ? 0 :
       ble::kDisplayPageOrderPresent | U16(display_pages);
   return EncodeMessage(env, storage, ble::Message{heartbeat}, 0);
+}
+
+MOTO_JNI(jobjectArray, bleEncodeDisplaySettings)(JNIEnv* env, jclass, jlong handle, jint brightness, jint order) {
+  ble::DisplaySettings settings;
+  settings.brightness_percent = U8(brightness);
+  settings.page_order = U16(order);
+  return EncodeMessage(env, Codec(handle), ble::Message{settings}, 0);
+}
+
+MOTO_JNI(jobjectArray, bleEncodeArtwork)(JNIEnv* env, jclass, jlong handle, jlong token, jint row, jbyteArray pixels) {
+  ble::MediaArtwork art;
+  art.track_token = U32(token);
+  art.first_row = U8(row);
+  art.pixels.resize(env->GetArrayLength(pixels));
+  if (!art.pixels.empty()) env->GetByteArrayRegion(pixels, 0, art.pixels.size(), reinterpret_cast<jbyte*>(art.pixels.data()));
+  return EncodeMessage(env, Codec(handle), ble::Message{art}, 0);
+}
+
+MOTO_JNI(jobjectArray, bleEncodeCamera)(JNIEnv* env, jclass, jlong handle, jint brand, jint phase,
+                                       jint battery, jlong seconds, jlong token, jbyteArray name) {
+  ble::ActionCameraState state;
+  state.brand = static_cast<ble::CameraBrand>(brand);
+  state.state = static_cast<ble::CameraRecordingState>(phase);
+  state.battery_percent = U8(battery);
+  state.elapsed_s = U32(seconds);
+  state.camera_token = U32(token);
+  state.camera_name = Utf8Prefix(Utf8(env, name), ble::kMaxCameraNameBytes);
+  return EncodeMessage(env, Codec(handle), ble::Message{state}, 0);
 }
 
 MOTO_JNI(jobjectArray, bleEncodeAck)(JNIEnv* env, jclass, jlong handle, jint sequence, jint status,

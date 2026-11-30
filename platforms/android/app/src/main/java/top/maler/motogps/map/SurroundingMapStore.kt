@@ -54,6 +54,8 @@ class SurroundingMapStore(
     private var downloadGeneration = 0L
     private var revision = 0L
     private var lastOrigin: OfflineMapPointE6? = null
+    private var rider: OfflineMapPointE6? = null
+    private var browseFocus: OfflineMapPointE6? = null
     private var retryAfterMs: Long? = null
     private var activeDownloadId: String? = null
 
@@ -70,6 +72,24 @@ class SurroundingMapStore(
             return
         }
         val origin = OfflineMapPointE6((latitudeDeg * 1_000_000).roundToInt(), (longitudeDeg * 1_000_000).roundToInt())
+        rider = origin
+        if (browseFocus?.let { InMemoryOfflineMapSceneIndex.distanceBetween(it,origin) > 1_300 } == true) browseFocus=null
+        load(browseFocus ?: origin)
+    }
+
+    fun setBrowseFocus(focus: OfflineMapPointE6?): Boolean {
+        val position = rider ?: return false
+        if (focus != null && (focus.latitudeE6 !in -85_000_000..85_000_000 ||
+            focus.longitudeE6 !in -180_000_000..180_000_000 ||
+            InMemoryOfflineMapSceneIndex.distanceBetween(position,focus)>1_300)) return false
+        browseFocus=focus
+        load(focus ?: position)
+        return true
+    }
+
+    private fun load(origin: OfflineMapPointE6) {
+        val latitudeDeg=origin.latitudeE6/1_000_000.0
+        val longitudeDeg=origin.longitudeE6/1_000_000.0
         val previous = lastOrigin
         if (previous != null && InMemoryOfflineMapSceneIndex.distanceBetween(previous, origin) < 100 &&
             (retryAfterMs?.let { System.currentTimeMillis() < it } ?: true)
@@ -150,6 +170,8 @@ class SurroundingMapStore(
         generation += 1
         sceneJob?.cancel()
         sceneJob = null
+        rider = null
+        browseFocus = null
         lastOrigin = null
         retryAfterMs = null
         statusText = "在线地图优先，离线地图备用"

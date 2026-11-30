@@ -100,7 +100,7 @@ struct RouteOverviewMap: UIViewRepresentable {
         }
         mapView.setVisibleMapRect(
             visibleRect,
-            edgePadding: UIEdgeInsets(top: 38, left: 30, bottom: 42, right: 30),
+            edgePadding: UIEdgeInsets(top: 110, left: 44, bottom: 84, right: 44),
             animated: context.coordinator.hasPresentedRoute && !reduceMotion
         )
         context.coordinator.hasPresentedRoute = true
@@ -138,9 +138,12 @@ struct RouteOverviewMap: UIViewRepresentable {
             traits: UITraitCollection
         ) {
             let isSelected = polyline.title == selectedID
-            let color: UIColor = isSelected ? .systemBlue : .systemGray
+            // Ink route, like the handlebar display's white line by night.
+            let color: UIColor = isSelected
+                ? Moto.inkUIColor
+                : UIColor.systemGray.withAlphaComponent(0.55)
             renderer.strokeColor = color.resolvedColor(with: traits)
-            renderer.lineWidth = isSelected ? 7 : 5
+            renderer.lineWidth = isSelected ? 6.5 : 5
             renderer.lineCap = .round
             renderer.lineJoin = .round
         }
@@ -152,9 +155,11 @@ struct RouteOverviewMap: UIViewRepresentable {
                 ?? MKMarkerAnnotationView(annotation: point, reuseIdentifier: identifier)
             view.annotation = point
             let isStart = point.subtitle == "moto-start"
-            view.markerTintColor = isStart ? .systemBlue : .systemRed
-            view.glyphImage = UIImage(systemName: isStart ? "location.fill" : "flag.fill")
-            view.glyphTintColor = .white
+            view.markerTintColor = isStart ? .systemGray : Moto.inkUIColor
+            view.glyphImage = UIImage(systemName: isStart ? "location.fill" : "flag.checkered")
+            view.glyphTintColor = isStart ? .white : UIColor { traits in
+                traits.userInterfaceStyle == .dark ? UIColor(hex: 0x0E0E10) : UIColor(hex: 0xF3F4EF)
+            }
             view.subtitleVisibility = .hidden
             view.displayPriority = .required
             return view

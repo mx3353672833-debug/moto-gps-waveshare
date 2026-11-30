@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const buildId = "20260905-realmap1";
+  const buildId = "20261130-glimpse";
   const runtimeUrl = `./runtime/moto-gps-device.js?v=${buildId}`;
   const controller = window.MotoNavController;
   if (!controller) return;

@@ -4,7 +4,7 @@
 
 # iPhone companion app
 
-For installation without compiling, see the [IPA guide](../../docs/IOS_SIDELOAD.en.md). Since 0.3.1, the app can save and immediately use a custom HTTPS gateway through 网关设置 (Gateway settings), retaining it across launches.
+For installation without compiling, see the [IPA guide](../../docs/IOS_SIDELOAD.en.md). Since 0.3.1, the app can save and immediately use a custom HTTPS gateway through 设置 → 导航网关 (Settings → Navigation gateway), retaining it across launches.
 
 For step-by-step graphical instructions for a first installation see the [DIY guide: installing on the iPhone](../../docs/WAVESHARE_DIY_GUIDE.en.md#4-install-the-app-on-the-iphone).
 For everyday features see the [user manual](../../docs/USER_MANUAL.en.md), and for a self-hosted service see the
@@ -17,16 +17,16 @@ signed IPA you can install directly.
 
 ## Current experience and release status
 
-As of 2026-09-16, the native interface uses `NavigationStack`, system lists and forms for the
-home → route → navigation flow. Home groups search, recent places, display connection, map downloads,
-demo and privacy. Preview up to three ordinary AMap driving routes, explicitly select one, then start.
+Since 2026-11-29 the interface has a new design ([design system](DESIGN.en.md)): the top of home is a
+live 3D render of the round display, with search, Action camera, Offline maps and recent searches
+below. Home → route → navigation stays on one `NavigationStack`; display, maps and settings open as sheets. Preview up to three ordinary AMap driving routes, explicitly select one, then start.
 Ordinary driving routes do not guarantee avoidance of motorcycle restrictions. English labels in
 these docs describe the current Chinese interface; they do not imply an English App localisation.
 
 - Surrounding roads and buildings load online by default and travel over BLE to the compatible
   Waveshare display. Changing cities requires no program changes.
-- "Maps and offline downloads" supports city/district search and a download-area preview. The route
-  page can download roughly one kilometre around the selected route; during navigation it uses the
+- "Offline maps" supports city/district search and a download-area preview. The route
+  page ("Save maps along the route") can download roughly one kilometre around the selected route; during navigation it uses the
   active route, including an accepted reroute.
 - Offline use falls back to downloaded packages, cache and the bundled Jinan base map. Packages only
   contain roads/buildings. Search, new routes, rerouting and live traffic still need a network;

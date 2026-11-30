@@ -57,7 +57,7 @@ jobs:
       - name: Upload IPA and checksum
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: MOTO-GPS-unsigned-IPA
+          name: Glimpse-unsigned-IPA
           path: |
             build/sideload/*.ipa
             build/sideload/SHA256SUMS.txt

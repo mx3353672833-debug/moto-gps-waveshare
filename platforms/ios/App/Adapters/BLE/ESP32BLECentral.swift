@@ -15,7 +15,9 @@ struct BLEDeviceSnapshot: Equatable {
     var connection: Connection = .idle
     var negotiatedProtocol = "--"
     var lastCommandID: UInt16?
+    var supportsDisplaySettings = false
     var supportsDisplayPageOrder = false
+    var supportsActionCamera = false
 }
 
 enum BLECommandDisposition: UInt8 {
@@ -209,6 +211,27 @@ final class ESP32BLECentral: NSObject {
     private static let mapSceneCapability: UInt32 = 1 << 7
     private static let displayPageOrderCapability: UInt32 = 1 << 8
     var displayPageOrder: Int16 = 57
+    private var displayBrightness: UInt8 = 80
+    private var extendedPageOrder: UInt16 = 0
+    private var displaySettingsPending = true
+
+    func updateDisplaySettings(brightness: UInt8, order: UInt16) {
+        displayBrightness = brightness
+        extendedPageOrder = order
+        displaySettingsPending = true
+        flushDisplaySettings()
+    }
+
+    private func flushDisplaySettings() {
+        guard protocolReady, snapshot.supportsDisplaySettings, displaySettingsPending,
+              outboundFrames.count < 12, let codec else { return }
+        do {
+            try send(codec.encodeDisplaySettings(withBrightness: displayBrightness, pageOrder: extendedPageOrder))
+            displaySettingsPending = false
+        } catch {
+            recoverFromTransportError(error.localizedDescription)
+        }
+    }
 
     private struct RouteGeometrySignature: Equatable {
         let routeID: String
@@ -230,6 +253,12 @@ final class ESP32BLECentral: NSObject {
     private var handshake: BLEHandshakeGate?
     private var pendingNavigationState: MotoNavCoreSnapshot?
     private var pendingMediaState: PhoneMediaState?
+    private var artworkRow = 0
+    private var artworkTask: Task<Void, Never>?
+    private var artworkRowsPerChunk = 1
+    private var latestCameraState: ActionCameraDisplayState?
+    private var cameraStateSentAtMs: UInt64 = 0
+    private var sentCameraState: ActionCameraDisplayState?
     private var pendingMapScene: OfflineMapSceneWindow?
     private var mapSceneDelivery = BLEMapSceneDelivery()
     private var mapSceneFinalFrame: Data?
@@ -317,8 +346,17 @@ final class ESP32BLECentral: NSObject {
     /// Retains the newest Apple Music projection while disconnected and sends
     /// it as soon as the encrypted v1 session becomes ready.
     func sendMediaState(_ state: PhoneMediaState) {
+        if pendingMediaState?.trackToken != state.trackToken ||
+            pendingMediaState?.artworkRGB565 != state.artworkRGB565 {
+            artworkRow = 0
+        }
         pendingMediaState = state
         flushPendingMediaState()
+    }
+
+    func sendActionCameraState(_ state: ActionCameraDisplayState) {
+        latestCameraState = state
+        flushActionCameraState()
     }
 
     /// Map scenes are sparse, low-frequency replacements.  Retain only the
@@ -377,7 +415,7 @@ final class ESP32BLECentral: NSObject {
         connectionTimeoutTask = nil
         self.peripheral = peripheral
         peripheral.delegate = self
-        snapshot.connection = .connecting(name: peripheral.name ?? "MOTO GPS")
+        snapshot.connection = .connecting(name: peripheral.name ?? "Glimpse")
         if peripheral.state == .connected {
             peripheral.discoverServices([Self.serviceUUID])
         } else {
@@ -565,23 +603,29 @@ final class ESP32BLECentral: NSObject {
                 handshakeTask = nil
                 protocolReady = true
                 peerCapabilities = value.capabilities
+                // Send at most a few fragments of artwork ahead of navigation.
+                artworkRowsPerChunk = max(1, min(8, (Int(maximumFrameSize) - 12) * 3 / (RoundDisplayArtwork.side * 2)))
                 // A physical connection is not healthy until service discovery,
                 // subscription and the full application handshake all succeed.
                 // Keeping the attempt count until here gives repeated GATT or
                 // handshake failures a real exponential backoff.
                 reconnectAttempt = 0
                 deviceHeartbeatTimeoutMs = handshake.deviceLivenessTimeoutMs
+                snapshot.supportsDisplaySettings = peerCapabilities & MotoBLEProtocolCodec.displaySettingsCapability != 0
                 snapshot.supportsDisplayPageOrder = peerCapabilities & Self.displayPageOrderCapability != 0
+                snapshot.supportsActionCamera = peerCapabilities & MotoBLEProtocolCodec.actionCameraCapability != 0
                 snapshot.connection = .connected(
-                    name: peripheral?.name ?? "MOTO GPS"
+                    name: peripheral?.name ?? "Glimpse"
                 )
                 snapshot.negotiatedProtocol = "V1"
                 lastValidDeviceFrameAtMs = Self.monotonicMs()
+                flushDisplaySettings()
                 startHeartbeat()
                 if let pendingNavigationState {
                     sendNavigationSnapshot(pendingNavigationState)
                 }
                 flushPendingMediaState()
+                flushActionCameraState()
                 flushPendingMapScene()
             }
         } catch {
@@ -669,6 +713,9 @@ final class ESP32BLECentral: NSObject {
         lastNavigationTransmitAtMs = 0
         lastWriteWithoutResponseAtMs = 0
         lastRouteGeometrySignature = nil
+        artworkTask?.cancel()
+        artworkTask = nil
+        artworkRow = 0
         mapSceneDelivery = BLEMapSceneDelivery()
         mapSceneFinalFrame = nil
         phoneToDeviceCharacteristic = nil
@@ -686,7 +733,11 @@ final class ESP32BLECentral: NSObject {
         receivedCommandOrder.removeAll()
         gattSetupInProgress = false
         snapshot.negotiatedProtocol = "--"
+        snapshot.supportsDisplaySettings = false
+        displaySettingsPending = true
         snapshot.supportsDisplayPageOrder = false
+        snapshot.supportsActionCamera = false
+        sentCameraState = nil
         snapshot.lastCommandID = nil
     }
 
@@ -774,8 +825,12 @@ final class ESP32BLECentral: NSObject {
             // coalesced navigation send to restore a complete route before we
             // resume snapshot-only updates.
             lastRouteGeometrySignature = nil
+            artworkRow = 0
+            scheduleArtworkIfNeeded()
             mapSceneDelivery.queueWasDiscarded()
             mapSceneFinalFrame = nil
+            sentCameraState = nil
+            displaySettingsPending = true
             resetQueuedFrames = true
         }
         outboundFrames.append(contentsOf: frames)
@@ -869,8 +924,67 @@ final class ESP32BLECentral: NSObject {
 
         do {
             try send(codec.encodeMediaState(makeMediaStateInput(state)))
+            scheduleArtworkIfNeeded()
         } catch {
             // Keep the immutable latest state for the next healthy session.
+            recoverFromTransportError(error.localizedDescription)
+        }
+    }
+
+    private func scheduleArtworkIfNeeded() {
+        guard protocolReady, peerCapabilities & MotoBLEProtocolCodec.mediaArtworkCapability != 0,
+              let state = pendingMediaState, state.connected, state.trackToken != 0,
+              artworkRow < RoundDisplayArtwork.side, artworkTask == nil else { return }
+        artworkTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled, let self else { return }
+            self.artworkTask = nil
+            self.sendNextArtworkRows()
+        }
+    }
+
+    private func sendNextArtworkRows() {
+        guard protocolReady, let codec, let state = pendingMediaState, state.connected,
+              state.trackToken != 0, artworkRow < RoundDisplayArtwork.side else { return }
+        defer { scheduleArtworkIfNeeded() }
+        guard outboundFrames.count < 5 else { return }
+        let side = RoundDisplayArtwork.side
+        let stride = side * 2
+        let next = min(side, artworkRow + artworkRowsPerChunk)
+        let pixels: Data
+        if let cover = state.artworkRGB565, cover.count == side * stride {
+            pixels = cover.subdata(in: artworkRow * stride ..< next * stride)
+        } else {
+            pixels = Data()
+        }
+        do {
+            let frames = try codec.encodeArtwork(forTrack: state.trackToken,
+                                                 firstRow: pixels.isEmpty ? 0 : UInt8(artworkRow),
+                                                 pixels: pixels)
+            try send(frames)
+            artworkRow = pixels.isEmpty ? side : next
+        } catch {
+            // An optional picture must not interrupt the navigation session.
+            artworkRow = side
+            trace("Skipping media artwork: \(error.localizedDescription)")
+        }
+    }
+
+    private func flushActionCameraState() {
+        guard protocolReady, snapshot.supportsActionCamera, let codec,
+              let state = latestCameraState, outboundFrames.count < 24 else { return }
+        let now = Self.monotonicMs()
+        // Camera adapters own telemetry freshness and invalidate stale sessions.
+        // The display link periodically republishes their state even when it is unchanged.
+        let needsRefresh = state.brand != nil && now - cameraStateSentAtMs >= 2_500
+        guard state != sentCameraState || needsRefresh else { return }
+        do {
+            let input = state.makeWireInput(supportsPreRecording:
+                peerCapabilities & MotoBLEProtocolCodec.cameraPreRecordingCapability != 0)
+            try send(codec.encodeActionCameraState(input))
+            sentCameraState = state
+            cameraStateSentAtMs = now
+        } catch {
             recoverFromTransportError(error.localizedDescription)
         }
     }
@@ -1045,10 +1159,12 @@ final class ESP32BLECentral: NSObject {
                         codec.encodeHeartbeat(
                             withSessionID: self.sessionID,
                             monotonicMs: sessionElapsed,
-                            displayPages: self.snapshot.supportsDisplayPageOrder ? self.displayPageOrder : -1
+                            displayPages: self.snapshot.supportsDisplayPageOrder && !self.snapshot.supportsDisplaySettings ? self.displayPageOrder : -1
                         )
                     )
+                    self.flushDisplaySettings()
                     self.flushPendingMapScene()
+                    self.flushActionCameraState()
                 } catch {
                     self.recoverFromTransportError(error.localizedDescription)
                     return
@@ -1108,7 +1224,8 @@ final class ESP32BLECentral: NSObject {
         let input = MotoBLENavigationSnapshotInput()
         input.stateName = state.stateName
         input.networkName = state.networkName
-        input.displayPageName = state.displayPageName
+        input.displayPageName = state.displayPageName == "camera" && !snapshot.supportsDisplaySettings
+            ? "navigation" : state.displayPageName
         input.hasDestination = state.hasDestination
         input.hasFix = state.hasUsableFix
         input.gnssStale = state.gnssStale
@@ -1199,7 +1316,7 @@ extension ESP32BLECentral: @preconcurrency CBCentralManagerDelegate {
         cancelTransportTeardown()
         self.peripheral = peripheral
         peripheral.delegate = self
-        snapshot.connection = .connecting(name: peripheral.name ?? "MOTO GPS")
+        snapshot.connection = .connecting(name: peripheral.name ?? "Glimpse")
         // Do not start GATT discovery while the restored central is still in
         // `.unknown`; centralManagerDidUpdateState will call
         // connectKnownPeripheralOrScan(), which resumes this peripheral.
@@ -1245,7 +1362,7 @@ extension ESP32BLECentral: @preconcurrency CBCentralManagerDelegate {
         // Physical BLE connection is only the first stage. Keep the UI in
         // Connecting until GATT discovery, subscription and the v1 handshake
         // have all completed in acceptDeviceReady().
-        snapshot.connection = .connecting(name: peripheral.name ?? "MOTO GPS")
+        snapshot.connection = .connecting(name: peripheral.name ?? "Glimpse")
         beginGattSetup(for: peripheral)
     }
 
@@ -1296,7 +1413,7 @@ extension ESP32BLECentral: @preconcurrency CBPeripheralDelegate {
             return
         }
         guard let service = peripheral.services?.first(where: { $0.uuid == Self.serviceUUID }) else {
-            recoverFromTransportError("设备缺少 MOTO GPS 导航服务")
+            recoverFromTransportError("设备缺少 Glimpse 导航服务")
             return
         }
         trace("navigation service discovered")
@@ -1431,6 +1548,7 @@ extension ESP32BLECentral: @preconcurrency CBPeripheralDelegate {
                 return
             }
             guard let command = inbound.deviceCommand else { return }
+            guard protocolReady else { return }
             snapshot.lastCommandID = command.commandID
 
             let status: BLECommandDisposition

@@ -15,7 +15,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import top.maler.motogps.app.AppModel
 
-enum class Overlay { DEVICE, MAPS, GATEWAY, DATA_USE }
+enum class Overlay { CAMERA, DEVICE, MAPS, GATEWAY, DATA_USE }
 
 private enum class MainScreen { HOME, ROUTE_PREVIEW, ACTIVE_NAVIGATION }
 
@@ -47,6 +47,7 @@ fun MotoApp(model: AppModel, platform: PlatformActions) {
     LaunchedEffect(screen) { if (screen != MainScreen.HOME) focusManager.clearFocus() }
 
     val actions = ScreenActions(
+        openCamera = { focusManager.clearFocus(); overlay = Overlay.CAMERA },
         openDevice = { focusManager.clearFocus(); overlay = Overlay.DEVICE },
         openMaps = { overlay = Overlay.MAPS },
         openGateway = { overlay = Overlay.GATEWAY },
@@ -66,6 +67,7 @@ fun MotoApp(model: AppModel, platform: PlatformActions) {
         label = "screen",
     ) { (currentOverlay, currentScreen) ->
         when (currentOverlay) {
+            Overlay.CAMERA -> CameraScreen(model, platform.requestBluetooth) { overlay = null }
             Overlay.DEVICE -> DeviceScreen(
                 model,
                 DeviceActions(

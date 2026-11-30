@@ -158,6 +158,9 @@ sealed interface InboundMessage {
         val x: Int,
         val y: Int,
         val eventTimeMs: Long,
+        val cameraToken: Long = 0,
+        val browseLatE6: Int = 0,
+        val browseLonE6: Int = 0,
     ) : InboundMessage
 
     /** Phone-to-device messages; only produced by the protocol simulator. */
@@ -204,8 +207,11 @@ sealed interface InboundMessage {
                     x = field(6).toInt(),
                     y = field(7).toInt(),
                     eventTimeMs = field(8),
+                    cameraToken = field(9),
+                    browseLatE6 = field(10).toInt(),
+                    browseLonE6 = field(11).toInt(),
                 )
-                in 7..10 -> PhoneMessage(sequence, ack, values[0].toInt(), values.drop(3))
+                in 7..11 -> PhoneMessage(sequence, ack, values[0].toInt(), values.drop(3))
                 else -> Other(sequence, ack)
             }
         }
@@ -236,6 +242,10 @@ class BleProtocolCodec(maximumFrameSize: Int) : AutoCloseable {
     fun encodeHeartbeat(sessionId: Long, monotonicMs: Long, displayPages: Int = -1) =
         frames(MotoNative.bleEncodeHeartbeat(liveHandle(), sessionId, monotonicMs, displayPages))
 
+    fun encodeSettings(brightness: Int, order: Int) = frames(MotoNative.bleEncodeDisplaySettings(liveHandle(), brightness, order))
+    fun encodeArtwork(token: Long, row: Int, pixels: ByteArray) = frames(MotoNative.bleEncodeArtwork(liveHandle(), token, row, pixels))
+    fun encodeCamera(value: top.maler.motogps.camera.CameraStatus, peerCapabilities: Long) = frames(MotoNative.bleEncodeCamera(
+        liveHandle(), value.brand, value.wireState(peerCapabilities), value.battery, value.seconds, value.token, value.name.utf8()))
     fun encodeAck(sequence: Int, status: Int, commandId: Int) =
         frames(MotoNative.bleEncodeAck(liveHandle(), sequence, status, commandId))
 

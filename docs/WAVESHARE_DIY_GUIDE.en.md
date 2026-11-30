@@ -130,7 +130,7 @@ cd ~/Projects/moto-gps-waveshare
 
 ## 3. Build, back up and flash the firmware
 
-### 3.1 Build MOTO GPS
+### 3.1 Build Glimpse
 
 In a terminal with IDF activated, in the repository root, run:
 
@@ -141,7 +141,7 @@ idf.py -C platforms/esp32 build
 
 The first build downloads dependencies such as the Waveshare BSP. The build only counts as
 successful when `Project build complete` appears. The application, bootloader, partition table and
-flashing parameters are in `platforms/esp32/build/`. What is produced here is MOTO GPS; the factory
+flashing parameters are in `platforms/esp32/build/`. What is produced here is Glimpse; the factory
 test firmware downloadable from Waveshare is for testing / recovering the device, and flashing it
 will not give you this project's navigation. `set-target` is for the first configuration; afterwards,
 for the same target, you normally just run `build`.
@@ -197,7 +197,7 @@ model down in your own notes, and keep a second copy of the backup. It is delibe
 the repository here; the backup may contain device pairing or credential information, so do not
 upload it publicly.
 
-### 3.4 Write MOTO GPS for real
+### 3.4 Write Glimpse for real
 
 Once you have confirmed the backup succeeded and you accept replacing the factory software:
 
@@ -276,7 +276,7 @@ Then do the following in Xcode / on the iPhone, in order:
    try Run first. See
    [Apple's developer mode instructions](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device).
 6. Click ▶ Run at the top of Xcode, or press `⌘R`. Wait for the compile, signing and installation;
-   the MOTO GPS App should appear on the phone.
+   the Glimpse App should appear on the phone.
 7. If the system says the developer is not trusted, follow the system's guidance to
    "Settings → General → VPN & Device Management", confirm your own developer identity, then open
    the App.
@@ -285,7 +285,7 @@ On first launch, allow Bluetooth, location and precise location. First complete 
 "While Using the App" location authorisation, then upgrade it to "Always" as the App / system
 prompts, for background navigation testing. The Apple Music permission can be granted as needed;
 declining it should still let you use the navigation features. The permission entry points change
-with the iOS version, and you can also search for MOTO GPS in the system settings.
+with the iOS version, and you can also search for Glimpse in the system settings.
 
 Success criteria: the App opens on a physical iPhone and shows the destination search and the device
 connection state. A successful simulator install only proves that part of the build process works; it
@@ -294,9 +294,9 @@ cannot verify the round display's BLE.
 ## 5. First pairing and the desktop demo
 
 1. Power on the round display and bring the phone and the round display close together. For the first
-   joint test, power on only one MOTO GPS device, to avoid connecting to another one.
-2. Turn on the phone's Bluetooth and open the MOTO GPS App. The App automatically scans for round
-   displays advertising the name `MOTO GPS`.
+   joint test, power on only one Glimpse device, to avoid connecting to another one.
+2. Turn on the phone's Bluetooth and open the Glimpse App. The App automatically scans for round
+   displays advertising the name `Glimpse`.
 3. When the iOS Bluetooth pairing prompt appears, tap "Pair" and wait until both the App's connection
    state and the round display reach connected / waiting for destination. The custom BLE connection is
    initiated by the App, so there is no need to search for and connect the device as a headset in the
@@ -325,7 +325,7 @@ Once configured, open your own `https://nav.example.com/moto-gps/api/healthz` in
 - then verify a real place search as the gateway guide describes; the health check itself does not
   verify the key's permissions and quota.
 
-In the app’s gateway settings, save the address above with `healthz` removed. Source builds may
+In the app, open Settings → Navigation gateway (设置 → 导航网关) and save the address above with `healthz` removed. Source builds may
 also set a default through `MOTOGPSGatewayBaseURL` in `project.yml`. The AMap key goes only into the
 backend environment variables; it must not be put into the App. `127.0.0.1` on the phone means the phone itself, not the
 Mac; do not put the computer's local listening address straight into the App.
@@ -352,7 +352,7 @@ change `MOTO_BACKUP_FILE` to the real backup file path:
 MOTO_BACKUP_FILE=/absolute/path/to/waveshare-original.bin
 wc -c "$MOTO_BACKUP_FILE"
 shasum -a 256 "$MOTO_BACKUP_FILE"
-# Check the length and the SHA-256 saved earlier before writing; this overwrites the current MOTO GPS and the device state.
+# Check the length and the SHA-256 saved earlier before writing; this overwrites the current Glimpse and the device state.
 python -m esptool --chip esp32s3 --port "$MOTO_PORT" write_flash 0 "$MOTO_BACKUP_FILE"
 ```
 
@@ -374,7 +374,7 @@ The test firmware does not necessarily restore all the personalised configuratio
 | The Bundle ID is unavailable | Use your own unique identifier and check the three targets; regenerate after changing the YAML |
 | The iPhone is not among the run devices | Unlock the phone and trust the computer, and check whether Xcode supports the current iOS |
 | The App will not open after a few days | The personal signing profile may have expired; connect Xcode and Run again with the original configuration |
-| The round display waits for the phone / WAITING FOR PHONE | The App in the foreground, the Bluetooth permission, whether another device is nearby; tap "Retry" on the connection and see the known issues |
+| The display shows Waiting for phone | Open Glimpse near the display and allow Bluetooth. If the home screen shows “圆屏未连接” (Display disconnected), tap the status button, then “连接圆屏” (Connect display) |
 | Search fails or there is no route | Whether the example domain has been replaced, the gateway's public reachability, the real key's permissions / quota; do not judge that things are fine from healthz alone |
 | Only the white line, with no grey roads or buildings | Equivalent offline base-map coverage is not provided outside Jinan; this and route planning are different capabilities |
 | No music page, or the buttons do nothing | Play a playable song in the system "Music" app first, grant the media permission, then check the connection |

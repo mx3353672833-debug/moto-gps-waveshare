@@ -22,9 +22,12 @@ final class GatewaySettingsUITests: XCTestCase {
         app.terminate()
         app.launchArguments = ["--moto-ui-offline"]
         app.launch()
-        let settings = app.buttons["gateway-settings-toolbar"]
+        let settings = app.buttons["settings-button"]
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         settings.tap()
+        let gatewayRow = app.buttons["gateway-settings-button"]
+        XCTAssertTrue(gatewayRow.waitForExistence(timeout: 5))
+        gatewayRow.tap()
         let saved = app.descendants(matching: .any).matching(identifier: "gateway-address-field").firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 5))
         XCTAssertEqual(saved.value as? String, "https://nav.example.com/moto-gps/api/")

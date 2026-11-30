@@ -99,6 +99,30 @@ class BleProtocolEngineSimulationTest {
     }
 
     @Test
+    fun reconnectResendsConfirmedPreRecordAccordingToTheNewScreensCapabilities() = runBlocking {
+        withContext(Dispatchers.Main) {
+            val engine = BleProtocolEngine(scope)
+            val observed = top.maler.motogps.camera.CameraStatus(
+                brand=1, state=3, name="Osmo Action", token=42L, preRecording=true)
+            engine.setCamera(observed)
+            for (canShowPreRecord in listOf(true, false)) {
+                val screen = SimulatedScreen(engine)
+                screen.capabilities = screen.capabilities or (1L shl 10) or
+                    (if (canShowPreRecord) 1L shl 13 else 0L)
+                try {
+                    engine.attach(screen.sink, 185, supportsWithResponse=true)
+                    waitFor { screen.count<InboundMessage.PhoneMessage> { it.type==11 } == 1 }
+                    val camera = screen.received.filterIsInstance<InboundMessage.PhoneMessage>().single { it.type==11 }
+                    assertEquals(listOf(if (canShowPreRecord) 12L else 3L, 42L),camera.fields)
+                } finally {
+                    engine.detach()
+                    screen.codec.close()
+                }
+            }
+        }
+    }
+
+    @Test
     fun handshakeSnapshotsCommandsMapAndHeartbeat() = runBlocking {
         withContext(Dispatchers.Main) {
             val engine = BleProtocolEngine(scope, goldenFixture = { golden })

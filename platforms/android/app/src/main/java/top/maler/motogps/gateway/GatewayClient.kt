@@ -64,7 +64,7 @@ val gatewayJson = Json {
 }
 
 /**
- * Calls the rider's own MOTO GPS gateway. It never accepts or transports an
+ * Calls the rider's own Glimpse gateway. It never accepts or transports an
  * AMap Web service key; that stays on the server.
  */
 class GatewayClient(

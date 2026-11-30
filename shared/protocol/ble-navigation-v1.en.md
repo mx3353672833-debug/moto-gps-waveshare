@@ -191,6 +191,7 @@ Byte 0 of every logical payload is `payload_revision=1`.
 | `0x12` | TrafficDeviation | phone→device | when traffic or off-route state changes |
 | `0x13` | MediaState | phone→device | track / playback change, progress at most 1 Hz |
 | `0x14` | MapScene | phone→device | after about 100 m of travel, on crossing an offline tile, or on a route change |
+| `0x15` | ActionCameraState | phone→device | when the camera state changes, with periodic refreshes while connected |
 | `0x20` | DeviceCommand | device→phone | user action, ACK_REQUESTED+URGENT |
 
 ## 6. Payload encoding
@@ -210,7 +211,7 @@ u16 heartbeat_interval_ms  >=250
 ```
 
 Capability bits: bit0 navigation, bit1 route geometry, bit2 traffic, bit3 media state, bit4
-touch commands, bit5 music commands, bit6 command ACK, bit7 map scene, bit8 display page layout.
+touch commands, bit5 music commands, bit6 command ACK, bit7 map scene, bit8 display page layout, bit9 map browse, bit10 action camera.
 
 ### 6.2 Heartbeat (`0x02`, fixed 11 bytes)
 
@@ -430,7 +431,7 @@ C++ codec; the ESP32 `PhoneNavBridge` validates and atomically commits it, then 
 `NavPresenter` to the road and building LVGL layers. Implementing this path does not establish
 that map coverage in every region, weak-network behavior or road testing has been accepted.
 
-### 6.9 DeviceCommand (`0x20`, fixed 13 bytes)
+### 6.9 DeviceCommand (`0x20`, 13, 17 or 21 bytes)
 
 ```text
 u8  revision
@@ -443,12 +444,33 @@ u32 event_time_ms           low 32 bits of the device monotonic clock
 ```
 
 kind: 0 PageSelected, 1 Tap, 2 LongPress, 3 SwipeLeft, 4 SwipeRight, 5 SwipeUp, 6 SwipeDown,
-16 MusicPrevious, 17 MusicTogglePlayback, 18 MusicNext, 19 MusicLike. The music commands follow
+16 MusicPrevious, 17 MusicTogglePlayback, 18 MusicNext, 19 MusicLike, 20 MapBrowse, 21 MapFollow, 22 CameraStartRecording, 23 CameraStopRecording.
+When bit 9 is negotiated, MapBrowse appends two signed little-endian i32 values for focused GCJ-02 latitude and longitude in microdegrees. MapFollow uses the 13-byte form and clears the browsing focus. The music commands follow
 the four actions in `shared/nav_ui`. Touch coordinates are screen pixels; the swipe direction is
 already normalised, so the phone must not infer the direction from the coordinates again.
 
 The phone deduplicates by `(session_id, command_id)`; success, failure and duplicates all get an
 Ack reply. A UI action must be ACKed Ok only after a successful commit.
+
+With bit 10 negotiated, recording commands use `page=4` and append a little-endian `u32 camera_token` to the 13-byte form. The phone acknowledges acceptance of the command. The display updates recording status from `ActionCameraState`.
+
+### 6.10 ActionCameraState (`0x15`)
+
+```text
+u8  revision
+u8  brand                0 hide camera page, 1 DJI, 2 Insta360
+u8  state                0 Disconnected, 1 Connecting, 2 Unavailable, 3 Idle,
+                         4 Recording, 5 Starting, 6 Stopping, 7 Start Failed,
+                         8 Stop Failed, 9 Status Unknown, 10 Stop Confirmed,
+                         11 Start Confirmed
+u8  battery_percent      0..100, 0xFF when unknown
+u32 elapsed_seconds      0xFFFFFFFF when unknown
+u32 camera_token          non-zero when recording controls are enabled
+u8  name_bytes           0..31
+u8[] name                UTF-8, no NUL
+```
+
+States 10 and 11 represent the last recording action acknowledged by the camera. The phone issues a new `camera_token` when switching cameras and rejects commands for previous sessions. The display manages page selection locally.
 
 ## 7. Display Snapshot to the shared NavSnapshot
 
@@ -538,3 +560,12 @@ cmake --build build/native --target ble_protocol_tests
 The tests cover round-trip for all messages, the fixed UUIDs/properties, CRC error detection,
 20-byte fragmentation, reassembly, duplicate and conflicting fragments, gaps, timeouts,
 replacement by a newer START, sequence wrap-around, input bounds and the golden bytes.
+
+
+### DisplaySettings (0x16) and MediaArtwork (0x17)
+
+After both peers negotiate bit 11, send DisplaySettings at Ready, on reconnection and when preferences change. The payload is revision 1, u8 panel brightness (1–100%), then a little-endian u16 order. Navigation comes first, followed by four three-bit slots from least to most significant: 1 speed, 2 compass, 3 music, 4 camera, 0 terminates. The camera page remains selectable when the camera disconnects. This layout takes precedence over the legacy three-page heartbeat extension.
+
+After both peers negotiate bit 12 and media support, send MediaState before its cover. Each MediaArtwork payload is revision 1, a nonzero little-endian u32 track_token, a u8 first row and 1–8 consecutive RGB565 little-endian rows of 40 pixels (80 bytes each). Begin at row zero. The device displays the image after receiving all 40 rows. Empty data at row zero clears it. Resend on track change and reconnection. The device clears stale covers when tracks change or the link drops. Both message types use the ordered BLE stream and require no per-chunk application acknowledgment.
+
+With capability bit 13 on both peers, ActionCameraState.state value 12 identifies the pre-record buffer. The dial displays PRE-REC, accepts Start and keeps the navigation recording lamp off. Phones send Idle to older peers.

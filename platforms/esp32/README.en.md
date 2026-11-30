@@ -59,13 +59,12 @@ Bluetooth pairing in the iPhone.
 
 ## Behaviour and limitations
 
-- Advertised name `MOTO GPS`; the iPhone provides positioning, routes, scene and music state over BLE.
+- Advertised name `Glimpse`; the iPhone provides positioning, routes, scene and music state over BLE.
 - After the black-and-white boot animation it enters the connection page; once connected it waits for
   the phone to select a route and does not draw an empty route as `0 m`.
-- Swipe left and right to change pages; the page dots hide after five seconds. Whether the music page
-  is available depends on the capabilities the phone declares.
-- Holding PWR for about three seconds requests shutdown from the AXP2101; on USB power there is a
-  deep-sleep fallback. Different power supply combinations still need to be measured.
+- Swipe quickly across navigation, or swipe slowly across the lower guidance area, to cycle pages. Drag slowly to pan. Hold for about 0.35 s, then drag vertically to zoom or horizontally to rotate. Double-tap to recenter immediately. Follow resumes after 8 s idle when parked, or after 2.5 s at 6 km/h or above.
+- Follow zoom adapts to speed, approaching maneuvers and congestion. With iOS 0.3.2 the display can browse about 1.2 km from the rider. The phone fetches roads toward the browse point and retains geometry around the rider and planned route.
+- Device battery percentage appears near the bottom of navigation. A lightning bolt indicates charging. Connecting USB after shutdown opens charge standby. The screen turns off after eight seconds. Tap the screen or press PWR briefly to show the charge level. Hold PWR for about 1.2 seconds to start navigation or about three seconds during normal operation to shut down.
 - The QMI8658 relative angular rate assists turning; the heading while moving is anchored by phone
   positioning, and no absolute north reference at rest is provided.
 - PSRAM double buffering and CO5300 TE synchronisation are used to reduce tearing; the target tick is

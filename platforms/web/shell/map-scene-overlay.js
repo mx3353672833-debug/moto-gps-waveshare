@@ -283,7 +283,7 @@
     }).catch((error) => {
       ring.classList.remove("has-map-scene");
       canvas.remove();
-      console.warn("MOTO GPS real map scene unavailable; no synthetic fallback was drawn.", error);
+      console.warn("Glimpse real map scene unavailable; no synthetic fallback was drawn.", error);
     });
 
     animationFrame = requestAnimationFrame(frame);

@@ -4,16 +4,6 @@ import MapKit
 import MotoNavigationCore
 import SwiftUI
 
-struct SurroundingMapStatusRow: View {
-    @ObservedObject var store: SurroundingMapStore
-
-    var body: some View {
-        LabeledContent {
-            Text(store.statusText).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
-        } label: { Label("周边地图", systemImage: "map") }
-    }
-}
-
 struct MapCity: Decodable, Identifiable, Hashable {
     let id: String
     let name: String
@@ -86,19 +76,40 @@ struct MapDownloadsView: View {
     let route: [GCJ02Point]
     let destinationName: String?
     @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            MapDownloadsContent(store: store, gatewayBaseURL: gatewayBaseURL, route: route, destinationName: destinationName)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { dismiss() }
+                            .fontWeight(.semibold)
+                            .accessibilityIdentifier("map-downloads-done")
+                    }
+                }
+        }
+        .presentationBackground(Moto.canvas)
+    }
+}
+
+struct MapDownloadsContent: View {
+    @ObservedObject var store: SurroundingMapStore
+    let gatewayBaseURL: URL
+    let route: [GCJ02Point]
+    let destinationName: String?
     @State private var planningRoute = false
     @State private var planningError: String?
 
     var body: some View {
-        NavigationStack {
             List {
                 Section {
-                    Label {
-                        VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 14) {
+                        MotoRowIcon(systemImage: "antenna.radiowaves.left.and.right")
+                        VStack(alignment: .leading, spacing: 4) {
                             Text("自动加载周边地图")
-                            Text(store.statusText).font(.subheadline).foregroundStyle(.secondary)
+                            Text(store.statusText).font(.subheadline).foregroundStyle(Moto.inkSecondary)
                         }
-                    } icon: { Image(systemName: "network").foregroundStyle(.blue) }
+                    }
                 } footer: {
                     Text("骑行时自动加载圆屏周边的道路和建筑。网络不可用时，使用已下载的地图。")
                 }
@@ -106,18 +117,20 @@ struct MapDownloadsView: View {
                     NavigationLink {
                         MapCitySearchView(store: store, baseURL: gatewayBaseURL)
                     } label: {
-                        Label("下载城市地图", systemImage: "building.2.crop.circle")
+                        settingsLabel("下载城市地图", systemImage: "building.2")
                     }
                     .accessibilityIdentifier("map-download-city")
                     if route.count >= 2 {
                         Button(action: downloadRoute) {
-                            Label {
+                            HStack(spacing: 14) {
+                                MotoRowIcon(systemImage: "point.topleft.down.to.point.bottomright.curvepath")
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(planningRoute ? "正在计算下载范围…" : "下载这条路线周边")
+                                        .foregroundStyle(Moto.ink)
                                     Text(destinationName ?? "当前选择的路线")
-                                        .font(.subheadline).foregroundStyle(.secondary)
+                                        .font(.subheadline).foregroundStyle(Moto.inkSecondary)
                                 }
-                            } icon: { Image(systemName: "arrow.triangle.turn.up.right.diamond") }
+                            }
                         }
                         .disabled(store.isDownloading || planningRoute)
                         .accessibilityIdentifier("map-download-route")
@@ -140,7 +153,7 @@ struct MapDownloadsView: View {
                                 Text(pack.name).font(.headline)
                                 Spacer()
                                 Image(systemName: pack.isComplete ? "checkmark.circle.fill" : "pause.circle")
-                                    .foregroundStyle(pack.isComplete ? Color.green : Color.secondary)
+                                    .foregroundStyle(pack.isComplete ? Moto.positive : Moto.inkSecondary)
                             }
                             Text(pack.detail).font(.subheadline).foregroundStyle(.secondary)
                             Text("\(ByteCountFormatter.string(fromByteCount: pack.byteCount, countStyle: .file)) · \(pack.isComplete ? "已下载" : "尚未下载完成")")
@@ -170,15 +183,10 @@ struct MapDownloadsView: View {
                 } footer: { Text("建筑和道路的完整程度取决于当地地图数据。") }
             }
             .listStyle(.insetGrouped)
-            .navigationTitle("地图")
+            .motoCanvas()
+            .navigationTitle("离线地图")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }.accessibilityIdentifier("map-downloads-done")
-                }
-            }
             .accessibilityIdentifier("map-downloads-sheet")
-        }
     }
 
     private func downloadRoute() {
@@ -233,6 +241,7 @@ private struct MapCitySearchView: View {
                 }
             }
         }
+        .motoCanvas()
         .navigationTitle("下载城市地图")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search.query, prompt: "搜索城市或区县")
@@ -251,12 +260,13 @@ private struct MapCityDownloadView: View {
             Section {
                 Map(initialPosition: .region(region)) {
                     MapPolygon(coordinates: corners)
-                        .foregroundStyle(.blue.opacity(0.1))
-                        .stroke(.blue, lineWidth: 2)
+                        .foregroundStyle(Moto.ink.opacity(0.08))
+                        .stroke(Moto.ink, lineWidth: 2)
                 }
                 .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
                 .frame(height: 260)
                 .listRowInsets(EdgeInsets())
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .accessibilityLabel("\(city.name)离线地图下载范围")
                 LabeledContent("下载区域", value: city.detail)
             } footer: {
@@ -274,6 +284,7 @@ private struct MapCityDownloadView: View {
             }
             downloadStatus(store)
         }
+        .motoCanvas()
         .navigationTitle(city.name)
         .navigationBarTitleDisplayMode(.inline)
         .task {

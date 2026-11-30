@@ -106,6 +106,7 @@ class SharedNavigationRuntime(
             1 -> "speed"
             2 -> "compass"
             3 -> "music"
+            4 -> "camera"
             else -> return false
         }
         publish(bridge.selectDisplayPage(name))
