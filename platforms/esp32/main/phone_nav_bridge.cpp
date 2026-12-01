@@ -137,6 +137,7 @@ void add_demo_road_context(moto::nav::NavSnapshot& output) {
         road.point_count,
         moto::nav::RoadContextClass::Residential,
     };
+    std::snprintf(output.road_context_polylines[index].name, 40, "%s", road.name);
   }
   output.has_road_context = true;
   output.has_building_context = false;
@@ -277,8 +278,9 @@ bool has_flag(std::uint16_t flags, moto::ble::NavigationFlag flag) {
 }
 }  // namespace
 
-PhoneNavBridge::PhoneNavBridge(moto::nav::NavPresenter& presenter)
-    : presenter_(presenter) {}
+PhoneNavBridge::PhoneNavBridge(moto::nav::NavPresenter& presenter,
+                             NavigationActivityCallback navigation_activity)
+    : presenter_(presenter), navigation_activity_(navigation_activity) {}
 
 void PhoneNavBridge::set_sender(SendCallback callback,
                                 void* context) noexcept {
@@ -332,6 +334,7 @@ void PhoneNavBridge::on_link_state(bool active) {
       phone_snapshot.network = moto::nav::NetworkState::Connecting;
     } else {
       phone_session_id_ = 0;
+      phone_navigating_ = false;
       phone_snapshot.network = moto::nav::NetworkState::Offline;
       phone_snapshot.gnss_stale = true;
       phone_snapshot.has_usable_fix = false;
@@ -575,6 +578,7 @@ moto::ble::AckStatus PhoneNavBridge::on_message(
 
 void PhoneNavBridge::consume_navigation(
     const moto::ble::NavigationSnapshot& input) {
+  bool sync_navigation_page = false;
   {
     const std::lock_guard<std::mutex> lock(state_mutex_);
     // A valid phone snapshot is always authoritative. Older firmware allowed
@@ -607,7 +611,16 @@ void PhoneNavBridge::consume_navigation(
 
     phone_snapshot.state = map_state(input.state);
     phone_snapshot.network = map_network(input.network);
-    phone_snapshot.display_page = map_page(input.display_page);
+    const bool active = input.state == moto::ble::NavigationState::Navigating ||
+                        input.state == moto::ble::NavigationState::Rerouting;
+    if (active && !phone_navigating_) {
+      phone_snapshot.display_page = moto::nav::DisplayPage::Navigation;
+      sync_navigation_page = input.display_page != moto::ble::DisplayPage::Navigation;
+    } else if (!active || input.display_page != last_phone_page_) {
+      phone_snapshot.display_page = map_page(input.display_page);
+    }
+    phone_navigating_ = active;
+    last_phone_page_ = input.display_page;
     phone_snapshot.has_destination = has_flag(
         input.flags, moto::ble::NavigationHasDestination);
     phone_snapshot.has_usable_fix = has_usable_fix;
@@ -683,6 +696,7 @@ void PhoneNavBridge::consume_navigation(
     }
   }
   present_navigation();
+  if (sync_navigation_page) send_page_command(MOTO_UI_PAGE_NAVIGATION);
 }
 
 moto::ble::AckStatus PhoneNavBridge::consume_geometry(
@@ -834,6 +848,10 @@ moto::ble::AckStatus PhoneNavBridge::consume_map_scene(
           static_cast<std::uint8_t>(road.points.size()),
           map_road_class(road.road_class),
       };
+      auto& metadata = target.road_context_polylines[next_road - 1];
+      std::snprintf(metadata.name, sizeof(metadata.name), "%s", road.name.c_str());
+      std::snprintf(metadata.forward_lanes, sizeof(metadata.forward_lanes), "%s", road.forward_lanes.c_str());
+      std::snprintf(metadata.backward_lanes, sizeof(metadata.backward_lanes), "%s", road.backward_lanes.c_str());
     }
 
     std::size_t next_building_point = 0;
@@ -930,6 +948,7 @@ void PhoneNavBridge::render_pending() {
   const bool navigation = (requested & RenderNavigation) != 0U;
   const bool motion = !navigation && (requested & RenderMotion) != 0U;
   const bool media = (requested & RenderMedia) != 0U;
+  bool navigation_active = false;
   {
     const std::lock_guard<std::mutex> lock(state_mutex_);
     if (navigation || motion) {
@@ -938,6 +957,7 @@ void PhoneNavBridge::render_pending() {
     if (navigation) {
       render_phone_connection_ = ui_phone_connection_;
       render_demo_active_ = demo_active_;
+      navigation_active = phone_navigating_ || demo_active_;
       render_music_page_enabled_ = music_page_enabled_;
     }
     if (media) {
@@ -970,6 +990,7 @@ void PhoneNavBridge::render_pending() {
     moto_nav_ui_set_music_page_enabled(
         render_music_page_enabled_ ? 1U : 0U);
     presenter_.apply_to_lvgl();
+    if (navigation_activity_) navigation_activity_(navigation_active);
   } else if (motion) {
     moto_nav_ui_set_motion_state(&presenter_.ui_state());
   }

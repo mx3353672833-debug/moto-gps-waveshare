@@ -8,6 +8,8 @@
 #include <type_traits>
 
 #include "lvgl.h"
+#include "src/misc/lv_text_private.h"
+#include "src/misc/lv_area_private.h"
 
 LV_FONT_DECLARE(moto_font_nav_16);
 
@@ -17,14 +19,14 @@ constexpr lv_color_t kBlack = LV_COLOR_MAKE(0x05, 0x06, 0x07);
 constexpr lv_color_t kWhite = LV_COLOR_MAKE(0xF3, 0xF4, 0xEF);
 constexpr lv_color_t kIce = LV_COLOR_MAKE(0xB8, 0xED, 0xF5);
 constexpr lv_color_t kGraphite = LV_COLOR_MAKE(0x30, 0x35, 0x39);
-// Real surrounding roads need to remain legible on the AMOLED's true-black
-// background.  LV_OPA_70 is 70/255 (not 70 percent), which made the previous
-// road layer effectively disappear on the physical display.
-constexpr lv_color_t kRoadGray = LV_COLOR_MAKE(0x42, 0x47, 0x4B);
-constexpr lv_color_t kRoadMajor = LV_COLOR_MAKE(0x62, 0x69, 0x6D);
-constexpr lv_color_t kRoadMinor = LV_COLOR_MAKE(0x2B, 0x30, 0x33);
-constexpr lv_color_t kBuildingGray = LV_COLOR_MAKE(0x24, 0x29, 0x2C);
-constexpr lv_color_t kBuildingLandmark = LV_COLOR_MAKE(0x38, 0x40, 0x44);
+constexpr lv_color_t kMapPaper = LV_COLOR_MAKE(0xEA, 0xF0, 0xF3);
+constexpr lv_color_t kMapBlue = LV_COLOR_MAKE(0x18, 0x85, 0xE1);
+constexpr lv_color_t kMapInk = LV_COLOR_MAKE(0x1E, 0x37, 0x49);
+constexpr lv_color_t kRoadGray = LV_COLOR_MAKE(0xA9, 0xBA, 0xC5);
+constexpr lv_color_t kRoadMajor = LV_COLOR_MAKE(0x86, 0x9D, 0xAF);
+constexpr lv_color_t kRoadMinor = LV_COLOR_MAKE(0xBF, 0xCC, 0xD4);
+constexpr lv_color_t kBuildingGray = LV_COLOR_MAKE(0xD6, 0xE1, 0xE6);
+constexpr lv_color_t kBuildingLandmark = LV_COLOR_MAKE(0xC8, 0xD7, 0xDE);
 constexpr lv_color_t kQuiet = LV_COLOR_MAKE(0x78, 0x7E, 0x7F);
 constexpr lv_color_t kSoft = LV_COLOR_MAKE(0xAE, 0xB2, 0xB0);
 constexpr lv_color_t kAmber = LV_COLOR_MAKE(0xE6, 0xC8, 0x4F);
@@ -68,6 +70,7 @@ constexpr double px(double value) {
 struct MapPolyline {
     const lv_point_precise_t *points = nullptr;
     std::uint16_t count = 0;
+    bool road_surface = false;
 };
 
 struct Ui {
@@ -79,6 +82,11 @@ struct Ui {
     bool page_dots_visible = true;
 
     lv_obj_t *nav_map = nullptr;
+    uint8_t approach_percent = 0;
+    struct RoadGlyph { uint32_t letter; int16_t x, y; };
+    RoadGlyph road_glyphs[144]{};
+    unsigned road_glyph_count = 0;
+    bool labels_dirty = true;
     lv_obj_t *nav_buildings[MOTO_UI_BUILDING_FOOTPRINT_CAPACITY]{};
     MapPolyline nav_building_lines[MOTO_UI_BUILDING_FOOTPRINT_CAPACITY]{};
     lv_point_precise_t nav_building_points[
@@ -121,12 +129,14 @@ struct Ui {
     lv_timer_t *nav_route_motion_timer = nullptr;
     lv_obj_t *nav_marker = nullptr;
     lv_obj_t *nav_status = nullptr;
+    lv_obj_t *nav_card = nullptr;
+    lv_obj_t *nav_road_label = nullptr;
     lv_obj_t *nav_distance = nullptr;
     lv_obj_t *nav_unit = nullptr;
     lv_obj_t *nav_maneuver = nullptr;
     moto_maneuver_t nav_maneuver_type = MOTO_MANEUVER_STRAIGHT;
-    lv_obj_t *nav_limit = nullptr;
-    lv_obj_t *nav_limit_value = nullptr;
+    lv_obj_t *nav_speed_badge = nullptr;
+    lv_obj_t *nav_speed_value = nullptr;
     lv_obj_t *nav_progress = nullptr;
 
     // A full-screen empty-state surface replaces the old tiny
@@ -252,26 +262,21 @@ void draw_vehicle_marker(lv_event_t *event) {
     lv_obj_get_coords(object, &area);
     lv_layer_t *layer = lv_event_get_layer(event);
 
-    lv_draw_triangle_dsc_t triangle;
-    lv_draw_triangle_dsc_init(&triangle);
-    triangle.color = kBlack;
-    triangle.opa = LV_OPA_COVER;
-    triangle.p[0] = {static_cast<lv_value_precise_t>(area.x1 + px(17)),
-                     static_cast<lv_value_precise_t>(area.y1)};
-    triangle.p[1] = {static_cast<lv_value_precise_t>(area.x1),
-                     static_cast<lv_value_precise_t>(area.y1 + px(36))};
-    triangle.p[2] = {static_cast<lv_value_precise_t>(area.x1 + px(34)),
-                     static_cast<lv_value_precise_t>(area.y1 + px(36))};
-    lv_draw_triangle(layer, &triangle);
-
-    triangle.color = kWhite;
-    triangle.p[0] = {static_cast<lv_value_precise_t>(area.x1 + px(17)),
-                     static_cast<lv_value_precise_t>(area.y1 + px(5))};
-    triangle.p[1] = {static_cast<lv_value_precise_t>(area.x1 + px(6)),
-                     static_cast<lv_value_precise_t>(area.y1 + px(30))};
-    triangle.p[2] = {static_cast<lv_value_precise_t>(area.x1 + px(28)),
-                     static_cast<lv_value_precise_t>(area.y1 + px(30))};
-    lv_draw_triangle(layer, &triangle);
+    auto facet = [&](lv_color_t color, int tip_x, int tip_y, int wing_x, int wing_y, int tail_x, int tail_y) {
+        lv_draw_triangle_dsc_t face;
+        lv_draw_triangle_dsc_init(&face);
+        face.color = color;
+        face.p[0] = {area.x1 + px(tip_x), area.y1 + px(tip_y)};
+        face.p[1] = {area.x1 + px(wing_x), area.y1 + px(wing_y)};
+        face.p[2] = {area.x1 + px(tail_x), area.y1 + px(tail_y)};
+        lv_draw_triangle(layer, &face);
+    };
+    facet(kMapInk, 17, 1, 0, 34, 17, 28);
+    facet(kMapInk, 17, 1, 34, 34, 17, 28);
+    facet(kWhite, 17, 2, 1, 32, 17, 25);
+    facet(kWhite, 17, 2, 33, 32, 17, 25);
+    facet(lv_color_hex(0x50BBFF), 17, 7, 6, 27, 17, 21);
+    facet(lv_color_hex(0x1166BA), 17, 7, 28, 27, 17, 21);
 }
 
 void update_page_dots() {
@@ -419,6 +424,194 @@ void draw_map_line(lv_layer_t *layer, const lv_draw_line_dsc_t &line) {
     layer->_clip_area = original_clip;
 }
 
+void draw_road_surface(lv_layer_t *layer, const lv_draw_line_dsc_t &line,
+                       float start_radius, float end_radius) {
+    const float dx = line.p2.x - line.p1.x;
+    const float dy = line.p2.y - line.p1.y;
+    const float length = std::hypot(dx, dy);
+    if(length < 0.5F) return;
+    const float margin = std::max(start_radius, end_radius) + 2;
+    const auto &clip = layer->_clip_area;
+    if(std::min(line.p1.y,line.p2.y)-margin > clip.y2 || std::max(line.p1.y,line.p2.y)+margin < clip.y1 ||
+       std::min(line.p1.x,line.p2.x)-margin > clip.x2 || std::max(line.p1.x,line.p2.x)+margin < clip.x1) return;
+    const int steps = std::max(1, static_cast<int>(std::ceil(std::abs(end_radius-start_radius))));
+    lv_draw_line_dsc_t strip = line;
+    strip.round_start = strip.round_end = true;
+    for(int step = 1; step <= steps; ++step) {
+        const float t = static_cast<float>(step)/steps;
+        strip.p2 = {static_cast<lv_value_precise_t>(std::lround(line.p1.x + dx*t)),
+                    static_cast<lv_value_precise_t>(std::lround(line.p1.y + dy*t))};
+        strip.width = std::max(1L, std::lround(2*(start_radius+(end_radius-start_radius)*(step-0.5F)/steps)));
+        draw_map_line(layer, strip);
+        strip.p1 = strip.p2;
+    }
+}
+
+struct RoadPosition {
+    float x, y, dx, dy;
+};
+
+float segment_length(const lv_point_precise_t &start, const lv_point_precise_t &end) {
+    return std::hypot(float(end.x - start.x), float(end.y - start.y));
+}
+
+RoadPosition road_position(const MapPolyline &road, float distance) {
+    for(unsigned index = 1; index < road.count; ++index) {
+        const auto start = road.points[index - 1], end = road.points[index];
+        const float length = segment_length(start, end);
+        if(length < 0.01F) continue;
+        if(distance <= length || index + 1 == road.count) {
+            const float dx = (end.x - start.x) / length, dy = (end.y - start.y) / length;
+            return {start.x + distance * dx, start.y + distance * dy, dx, dy};
+        }
+        distance -= length;
+    }
+    return {};
+}
+
+void layout_road_names() {
+    ui.labels_dirty = false;
+    ui.road_glyph_count = 0;
+    lv_draw_label_dsc_t text;
+    lv_draw_label_dsc_init(&text);
+    text.font = &moto_font_nav_16;
+    lv_area_t occupied[6];
+    const char *names[6];
+    unsigned placed = 0;
+    for(unsigned index = 0; index < ui.nav_road_polyline_count && placed < 6; ++index) {
+        const auto &road = ui.nav_road_lines[index];
+        const auto *name = ui.nav_road_spans[index].name;
+        if(!name[0] || road.count < 2) continue;
+        bool duplicate = false;
+        for(unsigned prior = 0; prior < placed; ++prior) duplicate |= std::strcmp(name, names[prior]) == 0;
+        if(duplicate) continue;
+        uint32_t letters[40], cursor = 0;
+        unsigned count = 0;
+        while(name[cursor] && count < 39) {
+            const auto letter = lv_text_encoded_next(name, &cursor);
+            lv_font_glyph_dsc_t glyph{};
+            if(!lv_font_get_glyph_dsc(text.font, &glyph, letter, 0) || glyph.is_placeholder) { count = 0; break; }
+            letters[count++] = letter;
+        }
+        if(!count) continue;
+        float length = 0, anchor = 0, best = 1e20F;
+        for(unsigned point = 1; point < road.count; ++point) {
+            const auto start = road.points[point-1], end = road.points[point];
+            const float size = segment_length(start,end);
+            if(size < 1) continue;
+            const float dx = (end.x-start.x)/size, dy = (end.y-start.y)/size;
+            const float along = std::clamp((px(180)-start.x)*dx+(px(195)-start.y)*dy, 0.F, size);
+            const float error = std::hypot(start.x+along*dx-px(180),start.y+along*dy-px(195));
+            if(error < best) { best = error; anchor = length+along; }
+            length += size;
+        }
+        const float half = (count-1)*9.F;
+        if(length < 2*half+4) continue;
+        for(const int shift : {0,-1,1,-2,2}) {
+            const float center = std::clamp(anchor+shift*(2*half+24),half,length-half);
+            const auto first = road_position(road,center-half), last = road_position(road,center+half);
+            const float dx = last.x-first.x, dy = last.y-first.y;
+            const int order = (std::abs(dx)>std::abs(dy)?dx:dy)<0 ? -1 : 1;
+            lv_point_t positions[40];
+            lv_area_t box{10000,10000,-10000,-10000};
+            bool fits = true;
+            for(unsigned glyph = 0; glyph < count; ++glyph) {
+                const auto pos = road_position(road, center + order*(glyph*18.F-half));
+                const float offset = 14 + ui.approach_percent*0.18F;
+                const int32_t x = std::lround(pos.x+order*pos.dy*offset), y = std::lround(pos.y-order*pos.dx*offset);
+                if(y < px(110) || std::hypot(float(x-px(180)),float(y-px(180))) > px(165) ||
+                   (x>px(248) && y>px(218) && y<px(289)) || (std::abs(x-px(180))<px(24) && y>px(264) && y<px(315))) { fits=false; break; }
+                positions[glyph]={x-8,y-text.font->line_height/2};
+                box={std::min(box.x1,x-9),std::min(box.y1,y-10),std::max(box.x2,x+9),std::max(box.y2,y+10)};
+            }
+            for(unsigned prior=0; fits && prior<placed; ++prior) fits=!lv_area_is_on(&occupied[prior],&box);
+            if(!fits || ui.road_glyph_count + count > 144) continue;
+            names[placed]=name;
+            occupied[placed++]=box;
+            for(unsigned glyph=0; glyph<count; ++glyph) {
+                ui.road_glyphs[ui.road_glyph_count++] = {letters[glyph], static_cast<int16_t>(positions[glyph].x), static_cast<int16_t>(positions[glyph].y)};
+            }
+            break;
+        }
+    }
+}
+
+void draw_road_names(lv_event_t *event) {
+    if(ui.labels_dirty) layout_road_names();
+    auto *layer = lv_event_get_layer(event);
+    lv_area_t origin;
+    lv_obj_get_coords(lv_event_get_target_obj(event), &origin);
+    lv_draw_label_dsc_t text;
+    lv_draw_label_dsc_init(&text);
+    text.font = &moto_font_nav_16;
+    for(unsigned index = 0; index < ui.road_glyph_count; ++index) {
+                const auto &glyph = ui.road_glyphs[index];
+                const lv_point_t pos{origin.x1 + glyph.x, origin.y1 + glyph.y};
+                if(pos.y>layer->_clip_area.y2+1 || pos.y+text.font->line_height<layer->_clip_area.y1-1) continue;
+                text.color=kWhite;
+                for(const auto delta : {lv_point_t{-1,0},lv_point_t{1,0},lv_point_t{0,-1},lv_point_t{0,1}}) {
+                    const lv_point_t outline{pos.x+delta.x,pos.y+delta.y};
+                    lv_draw_character(layer,&text,&outline,glyph.letter);
+                }
+                text.color=kMapInk;
+                lv_draw_character(layer,&text,&pos,glyph.letter);
+    }
+}
+
+void draw_lanes(lv_layer_t *layer, const lv_draw_line_dsc_t &surface, float start_radius,
+                float end_radius, const moto_ui_polyline_span_t &span) {
+    const int forward = std::strlen(span.forward_lanes), backward = std::strlen(span.backward_lanes);
+    const int total = forward + backward;
+    if(!total || ui.approach_percent <= 35) return;
+    const float margin = std::max(start_radius, end_radius) + 8;
+    const auto &clip = layer->_clip_area;
+    if(std::max(surface.p1.y,surface.p2.y)+margin < clip.y1 || std::min(surface.p1.y,surface.p2.y)-margin > clip.y2 ||
+       std::max(surface.p1.x,surface.p2.x)+margin < clip.x1 || std::min(surface.p1.x,surface.p2.x)-margin > clip.x2) return;
+    const float length = segment_length(surface.p1, surface.p2);
+    if(length < 1) return;
+    const float dx = (surface.p2.x-surface.p1.x)/length, dy = (surface.p2.y-surface.p1.y)/length;
+    auto position = [&](float along, float lane, float side) {
+        const float radius = start_radius+(end_radius-start_radius)*along/length;
+        const float lateral = (2*lane/total-1)*radius+side;
+        return lv_point_precise_t{static_cast<lv_value_precise_t>(std::lround(surface.p1.x+along*dx-lateral*dy)),
+                                  static_cast<lv_value_precise_t>(std::lround(surface.p1.y+along*dy+lateral*dx))};
+    };
+    lv_draw_line_dsc_t marking = surface;
+    marking.color = kWhite;
+    marking.width = 2;
+    marking.opa = (ui.approach_percent-35)*240/65;
+    auto stroke = [&](float start, float end, float lane, float side1, float side2) {
+        marking.p1=position(start,lane,side1);
+        marking.p2=position(end,lane,side2);
+        lv_draw_line(layer,&marking);
+    };
+    for(int lane=1; lane<total; ++lane) {
+        for(float along=0; along<length; along+=24) stroke(along,std::min(length,along+13),lane,0,0);
+    }
+    for(int lane=0; lane<total; ++lane) {
+        const int sign=lane<backward?-1:1;
+        const int mask=sign<0?span.backward_lanes[backward-1-lane]-'0':span.forward_lanes[lane-backward]-'0';
+        if(!mask || mask>7) continue;
+        for(float along=std::min(46.F,length/2); along+9<length; along+=92) {
+            const float radius=start_radius+(end_radius-start_radius)*along/length;
+            if(along<9 || radius*2/total<13) continue;
+            const float middle=lane+0.5F;
+            stroke(along-7*sign,along,middle,0,0);
+            if(mask&2) {
+                stroke(along,along+7*sign,middle,0,0);
+                stroke(along+7*sign,along+3*sign,middle,0,3);
+                stroke(along+7*sign,along+3*sign,middle,0,-3);
+            }
+            for(const int side : {-1,1}) if(mask&(side<0?1:4)) {
+                const float tip=side*sign*5;
+                stroke(along,along+3*sign,middle,0,tip);
+                stroke(along+3*sign,along+5*sign,middle,tip,tip*0.35F);
+                stroke(along+3*sign,along-sign,middle,tip,tip*0.9F);
+            }
+        }
+    }
+}
+
 void draw_map_polyline(lv_event_t *event) {
     lv_obj_t *object = lv_event_get_target_obj(event);
     const auto code = lv_event_get_code(event);
@@ -438,6 +631,7 @@ void draw_map_polyline(lv_event_t *event) {
     lv_draw_line_dsc_init(&line);
     line.base.layer = layer;
     lv_obj_init_draw_line_dsc(object, LV_PART_MAIN, &line);
+    const auto base_width = line.width;
     for(std::uint16_t index = 1; index < polyline->count; ++index) {
         line.p1 = polyline->points[index - 1];
         line.p2 = polyline->points[index];
@@ -445,6 +639,20 @@ void draw_map_polyline(lv_event_t *event) {
         line.p2.x += object_area.x1;
         line.p1.y += object_area.y1;
         line.p2.y += object_area.y1;
+        if(polyline->road_surface) {
+            const auto radius = [&](float screen_y) {
+                return std::max(0.45F, base_width * 0.5F * std::clamp(
+                    (screen_y - object_area.y1 - px(60)) / static_cast<float>(px(230)), 0.15F, 1.5F));
+            };
+            draw_road_surface(layer, line, radius(line.p1.y), radius(line.p2.y));
+            if(ui.approach_percent > 35 && polyline != &ui.nav_route_line && polyline != &ui.nav_route_shadow_line) {
+                draw_lanes(layer,line,radius(line.p1.y),radius(line.p2.y),ui.nav_road_spans[polyline-ui.nav_road_lines]);
+            }
+            continue;
+        }
+        const float local_y = (polyline->points[index-1].y + polyline->points[index].y) * 0.5F;
+        const float scale = std::clamp((local_y - px(60)) / px(230.0), 0.15, 1.5);
+        line.width = std::max(1L, std::lround(base_width * scale));
         draw_map_line(layer, line);
         line.round_start = 0;
     }
@@ -512,6 +720,7 @@ bool apply_road_geometry_frame(bool rebind_lines = true) {
                 span.point_count);
         }
     }
+    ui.labels_dirty |= pixels_changed || rebind_lines;
     return pixels_changed || rebind_lines;
 }
 
@@ -619,6 +828,13 @@ void route_motion_tick(lv_timer_t *) {
 }
 
 void update_road_geometry(const moto_ui_state_t *state) {
+    const bool zoom_changed = ui.approach_percent != state->approach_percent;
+    ui.approach_percent = state->approach_percent;
+    if(zoom_changed) {
+        ui.labels_dirty = true;
+        lv_obj_set_style_line_width(ui.nav_route_shadow, px(28 + 42 * ui.approach_percent / 100), 0);
+        lv_obj_set_style_line_width(ui.nav_route, px(6 + 3 * ui.approach_percent / 100), 0);
+    }
     const std::uint8_t point_count = std::min<std::uint8_t>(
         state->road_point_count, MOTO_UI_ROAD_POINT_CAPACITY);
     const std::uint8_t polyline_count = std::min<std::uint8_t>(
@@ -626,6 +842,7 @@ void update_road_geometry(const moto_ui_state_t *state) {
     if(point_count < 2 || polyline_count == 0) {
         ui.nav_road_point_count = 0;
         ui.nav_road_polyline_count = 0;
+        ui.road_glyph_count = 0;
         ui.nav_road_scene_revision = state->map_scene_revision;
         for(lv_obj_t *road : ui.nav_roads) {
             lv_obj_add_flag(road, LV_OBJ_FLAG_HIDDEN);
@@ -664,14 +881,17 @@ void update_road_geometry(const moto_ui_state_t *state) {
             ui.nav_road_y[i] = ui.nav_road_target_y[i];
         }
     }
-    if(spans_changed) {
+    if(spans_changed || zoom_changed) {
         for(std::uint8_t i = 0; i < MOTO_UI_ROAD_POLYLINE_CAPACITY; ++i) {
             if(i < polyline_count) {
                 const std::uint8_t road_class = ui.nav_road_spans[i].road_class;
                 const bool major = road_class <= 2U;
                 const bool service = road_class >= 4U;
-                lv_obj_set_style_line_width(
-                    ui.nav_roads[i], px(major ? 4 : (service ? 2 : 3)), 0);
+                const auto &span = ui.nav_road_spans[i];
+                const int lanes = std::strlen(span.forward_lanes) + std::strlen(span.backward_lanes);
+                const int base = major ? 16 : (service ? 5 : 9);
+                const int near = std::max(base * 3, lanes * 32);
+                lv_obj_set_style_line_width(ui.nav_roads[i], px(base+(near-base)*ui.approach_percent/100), 0);
                 lv_obj_set_style_line_color(
                     ui.nav_roads[i],
                     major ? kRoadMajor : (service ? kRoadMinor : kRoadGray), 0);
@@ -793,9 +1013,13 @@ void update_route_geometry(const moto_ui_state_t *state) {
     if(snap) apply_route_geometry_frame();
 }
 
+constexpr int icon_px(double value) {
+    return static_cast<int>(px(value) * 0.41 + 0.5);
+}
+
 lv_point_precise_t arrow_base(const lv_point_precise_t& previous,
                               const lv_point_precise_t& tip,
-                              double head_length = px(24.0)) {
+                              double head_length = icon_px(24.0)) {
     const double dx = static_cast<double>(tip.x - previous.x);
     const double dy = static_cast<double>(tip.y - previous.y);
     const double length = std::max(1.0, std::hypot(dx, dy));
@@ -816,11 +1040,11 @@ void draw_arrowhead(lv_layer_t *layer, const lv_area_t& area,
     const double ux = dx / length;
     const double uy = dy / length;
     const auto base = arrow_base(previous, tip);
-    const double wing = px(18.0);
+    const double wing = icon_px(18.0);
 
     lv_draw_triangle_dsc_t triangle;
     lv_draw_triangle_dsc_init(&triangle);
-    triangle.color = kWhite;
+    triangle.color = kMapBlue;
     triangle.opa = LV_OPA_COVER;
     triangle.p[0] = {
         static_cast<lv_value_precise_t>(area.x1 + tip.x),
@@ -847,110 +1071,110 @@ void draw_maneuver_icon(lv_event_t *event) {
     int count = 0;
     switch(ui.nav_maneuver_type) {
         case MOTO_MANEUVER_RIGHT:
-            points[0] = {px(34), px(102)};
-            points[1] = {px(34), px(63)};
-            points[2] = {px(55), px(42)};
-            points[3] = {px(105), px(42)};
+            points[0] = {icon_px(34), icon_px(102)};
+            points[1] = {icon_px(34), icon_px(63)};
+            points[2] = {icon_px(55), icon_px(42)};
+            points[3] = {icon_px(105), icon_px(42)};
             count = 4;
             break;
         case MOTO_MANEUVER_LEFT:
-            points[0] = {px(82), px(102)};
-            points[1] = {px(82), px(63)};
-            points[2] = {px(61), px(42)};
-            points[3] = {px(11), px(42)};
+            points[0] = {icon_px(82), icon_px(102)};
+            points[1] = {icon_px(82), icon_px(63)};
+            points[2] = {icon_px(61), icon_px(42)};
+            points[3] = {icon_px(11), icon_px(42)};
             count = 4;
             break;
         case MOTO_MANEUVER_SLIGHT_RIGHT:
-            points[0] = {px(36), px(102)};
-            points[1] = {px(36), px(72)};
-            points[2] = {px(96), px(12)};
+            points[0] = {icon_px(36), icon_px(102)};
+            points[1] = {icon_px(36), icon_px(72)};
+            points[2] = {icon_px(96), icon_px(12)};
             count = 3;
             break;
         case MOTO_MANEUVER_SLIGHT_LEFT:
-            points[0] = {px(80), px(102)};
-            points[1] = {px(80), px(72)};
-            points[2] = {px(20), px(12)};
+            points[0] = {icon_px(80), icon_px(102)};
+            points[1] = {icon_px(80), icon_px(72)};
+            points[2] = {icon_px(20), icon_px(12)};
             count = 3;
             break;
         case MOTO_MANEUVER_UTURN:
-            points[0] = {px(88), px(102)};
-            points[1] = {px(88), px(50)};
-            points[2] = {px(82), px(33)};
-            points[3] = {px(69), px(23)};
-            points[4] = {px(51), px(20)};
-            points[5] = {px(34), px(27)};
-            points[6] = {px(25), px(43)};
-            points[7] = {px(25), px(84)};
+            points[0] = {icon_px(88), icon_px(102)};
+            points[1] = {icon_px(88), icon_px(50)};
+            points[2] = {icon_px(82), icon_px(33)};
+            points[3] = {icon_px(69), icon_px(23)};
+            points[4] = {icon_px(51), icon_px(20)};
+            points[5] = {icon_px(34), icon_px(27)};
+            points[6] = {icon_px(25), icon_px(43)};
+            points[7] = {icon_px(25), icon_px(84)};
             count = 8;
             break;
         case MOTO_MANEUVER_ROUNDABOUT: {
             lv_draw_line_dsc_t stem;
             lv_draw_line_dsc_init(&stem);
-            stem.color = kWhite;
-            stem.width = px(11);
+            stem.color = kMapBlue;
+            stem.width = icon_px(11);
             stem.round_start = 1;
             stem.round_end = 1;
-            stem.p1 = {static_cast<lv_value_precise_t>(area.x1 + px(58)),
-                       static_cast<lv_value_precise_t>(area.y1 + px(101))};
-            stem.p2 = {static_cast<lv_value_precise_t>(area.x1 + px(58)),
-                       static_cast<lv_value_precise_t>(area.y1 + px(79))};
+            stem.p1 = {static_cast<lv_value_precise_t>(area.x1 + icon_px(58)),
+                       static_cast<lv_value_precise_t>(area.y1 + icon_px(101))};
+            stem.p2 = {static_cast<lv_value_precise_t>(area.x1 + icon_px(58)),
+                       static_cast<lv_value_precise_t>(area.y1 + icon_px(79))};
             lv_draw_line(layer, &stem);
 
             lv_draw_arc_dsc_t circle;
             lv_draw_arc_dsc_init(&circle);
-            circle.color = kWhite;
-            circle.width = px(11);
+            circle.color = kMapBlue;
+            circle.width = icon_px(11);
             circle.rounded = 1;
             circle.center = {
-                static_cast<int32_t>(area.x1 + px(58)),
-                static_cast<int32_t>(area.y1 + px(53)),
+                static_cast<int32_t>(area.x1 + icon_px(58)),
+                static_cast<int32_t>(area.y1 + icon_px(53)),
             };
-            circle.radius = px(27);
+            circle.radius = icon_px(27);
             circle.start_angle = 86;
             circle.end_angle = 326;
             lv_draw_arc(layer, &circle);
 
-            const lv_point_precise_t previous = {px(69), px(24)};
-            const lv_point_precise_t tip = {px(86), px(36)};
+            const lv_point_precise_t previous = {icon_px(69), icon_px(24)};
+            const lv_point_precise_t tip = {icon_px(86), icon_px(36)};
             draw_arrowhead(layer, area, previous, tip);
             return;
         }
         case MOTO_MANEUVER_ARRIVE: {
             lv_draw_line_dsc_t pole;
             lv_draw_line_dsc_init(&pole);
-            pole.color = kWhite;
-            pole.width = px(11);
+            pole.color = kMapBlue;
+            pole.width = icon_px(11);
             pole.round_start = 1;
             pole.round_end = 1;
-            pole.p1 = {static_cast<lv_value_precise_t>(area.x1 + px(42)),
-                       static_cast<lv_value_precise_t>(area.y1 + px(101))};
-            pole.p2 = {static_cast<lv_value_precise_t>(area.x1 + px(42)),
-                       static_cast<lv_value_precise_t>(area.y1 + px(17))};
+            pole.p1 = {static_cast<lv_value_precise_t>(area.x1 + icon_px(42)),
+                       static_cast<lv_value_precise_t>(area.y1 + icon_px(101))};
+            pole.p2 = {static_cast<lv_value_precise_t>(area.x1 + icon_px(42)),
+                       static_cast<lv_value_precise_t>(area.y1 + icon_px(17))};
             lv_draw_line(layer, &pole);
 
             lv_draw_triangle_dsc_t flag;
             lv_draw_triangle_dsc_init(&flag);
-            flag.color = kWhite;
+            flag.color = kMapBlue;
             flag.opa = LV_OPA_COVER;
             flag.p[0] = {
-                static_cast<lv_value_precise_t>(area.x1 + px(46)),
-                static_cast<lv_value_precise_t>(area.y1 + px(20)),
+                static_cast<lv_value_precise_t>(area.x1 + icon_px(46)),
+                static_cast<lv_value_precise_t>(area.y1 + icon_px(20)),
             };
             flag.p[1] = {
-                static_cast<lv_value_precise_t>(area.x1 + px(102)),
-                static_cast<lv_value_precise_t>(area.y1 + px(39)),
+                static_cast<lv_value_precise_t>(area.x1 + icon_px(102)),
+                static_cast<lv_value_precise_t>(area.y1 + icon_px(39)),
             };
             flag.p[2] = {
-                static_cast<lv_value_precise_t>(area.x1 + px(46)),
-                static_cast<lv_value_precise_t>(area.y1 + px(58)),
+                static_cast<lv_value_precise_t>(area.x1 + icon_px(46)),
+                static_cast<lv_value_precise_t>(area.y1 + icon_px(58)),
             };
             lv_draw_triangle(layer, &flag);
             return;
         }
         case MOTO_MANEUVER_STRAIGHT:
         default:
-            points[0] = {px(58), px(103)};
-            points[1] = {px(58), px(10)};
+            points[0] = {icon_px(58), icon_px(103)};
+            points[1] = {icon_px(58), icon_px(10)};
             count = 2;
             break;
     }
@@ -967,8 +1191,8 @@ void draw_maneuver_icon(lv_event_t *event) {
     }
     lv_draw_line_dsc_t line;
     lv_draw_line_dsc_init(&line);
-    line.color = kWhite;
-    line.width = px(12);
+    line.color = kMapBlue;
+    line.width = icon_px(12);
     line.round_start = 1;
     line.round_end = 1;
     line.points = absolute;
@@ -1330,10 +1554,11 @@ void connection_success_timeout(lv_timer_t *timer) {
 
 void set_navigation_guidance_visible(bool visible) {
     lv_obj_t *objects[] = {
+        ui.nav_card,
         ui.nav_maneuver,
+        ui.nav_road_label,
         ui.nav_distance,
         ui.nav_unit,
-        ui.nav_progress,
     };
     for(lv_obj_t *object : objects) {
         if(visible) {
@@ -1342,7 +1567,7 @@ void set_navigation_guidance_visible(bool visible) {
             lv_obj_add_flag(object, LV_OBJ_FLAG_HIDDEN);
         }
     }
-    if(!visible) lv_obj_add_flag(ui.nav_limit, LV_OBJ_FLAG_HIDDEN);
+    if(!visible) lv_obj_add_flag(ui.nav_speed_badge, LV_OBJ_FLAG_HIDDEN);
 }
 
 void update_nav_status(const moto_ui_state_t *state) {
@@ -1350,7 +1575,7 @@ void update_nav_status(const moto_ui_state_t *state) {
     lv_color_t color = kQuiet;
     if(ui.demo_active) {
         lv_label_set_text(ui.nav_status, "DEMO RIDE");
-        lv_obj_set_style_text_color(ui.nav_status, kWhite, 0);
+        lv_obj_set_style_text_color(ui.nav_status, kMapInk, 0);
         return;
     }
     if(state->mode != MOTO_UI_ARRIVED && state->route_point_count < 2) {
@@ -1406,24 +1631,19 @@ void update_navigation(const moto_ui_state_t *state) {
     lv_label_set_text(ui.nav_unit, unit);
     // This number is never the total trip distance. Its physical attachment to
     // the maneuver glyph makes that meaning clear without an explanatory label.
-    lv_obj_align(ui.nav_distance, LV_ALIGN_TOP_LEFT, px(151), px(244));
+    lv_obj_align(ui.nav_distance, LV_ALIGN_TOP_LEFT, px(136), px(46));
     lv_obj_align_to(ui.nav_unit, ui.nav_distance, LV_ALIGN_OUT_RIGHT_BOTTOM,
-                    px(6), px(-7));
+                    px(4), px(-2));
 
     lv_arc_set_value(ui.nav_progress,
                      std::min<int>(100, state->route_progress_percent));
     lv_obj_set_style_arc_color(ui.nav_progress, traffic_color(state->traffic),
                                LV_PART_INDICATOR);
 
-    if(state->speed_limit_kph > 0) {
-        char limit[8];
-        std::snprintf(limit, sizeof(limit), "%u",
-                      static_cast<unsigned>(state->speed_limit_kph));
-        lv_label_set_text(ui.nav_limit_value, limit);
-        lv_obj_remove_flag(ui.nav_limit, LV_OBJ_FLAG_HIDDEN);
-    } else {
-        lv_obj_add_flag(ui.nav_limit, LV_OBJ_FLAG_HIDDEN);
-    }
+    const char *road = state->next_road_name && *state->next_road_name ? state->next_road_name : state->road_name;
+    lv_label_set_text(ui.nav_road_label, road ? road : "");
+    lv_label_set_text_fmt(ui.nav_speed_value, "%u", static_cast<unsigned>(state->speed_kph));
+    lv_obj_remove_flag(ui.nav_speed_badge, LV_OBJ_FLAG_HIDDEN);
 }
 
 void update_speedometer(const moto_ui_state_t *state) {
@@ -1525,13 +1745,15 @@ void create_page_dots() {
 void create_navigation_page() {
     lv_obj_t *page = ui.pages[MOTO_UI_PAGE_NAVIGATION];
     ui.nav_map = make_layer(page);
+    lv_obj_set_style_bg_color(ui.nav_map, kMapPaper, 0);
+    lv_obj_set_style_bg_opa(ui.nav_map, LV_OPA_COVER, 0);
     // The map is the topmost hit target across most of the navigation page.
     // Forward swipe gestures to the page/screen. Local demo activation is not
     // bound to a long press: a glove, mount or palm must never replace active
     // phone guidance with the built-in fixture while riding.
     lv_obj_add_flag(ui.nav_map, LV_OBJ_FLAG_EVENT_BUBBLE);
     lv_obj_add_flag(ui.nav_map, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_height(ui.nav_map, px(232));
+    lv_obj_set_height(ui.nav_map, MOTO_UI_CANVAS_HEIGHT);
 
     // Real building footprints are quiet closed outlines beneath both roads
     // and the selected route. No inferred rectangles or decorative fill is
@@ -1540,7 +1762,7 @@ void create_navigation_page() {
         i < MOTO_UI_BUILDING_FOOTPRINT_CAPACITY; ++i) {
         ui.nav_buildings[i] = create_map_polyline(ui.nav_map,
                                                   ui.nav_building_lines[i]);
-        lv_obj_set_size(ui.nav_buildings[i], MOTO_UI_CANVAS_WIDTH, px(232));
+        lv_obj_set_size(ui.nav_buildings[i], MOTO_UI_CANVAS_WIDTH, MOTO_UI_CANVAS_HEIGHT);
         lv_obj_set_style_line_width(ui.nav_buildings[i], px(1), 0);
         lv_obj_set_style_line_color(ui.nav_buildings[i], kBuildingGray, 0);
         lv_obj_set_style_line_opa(ui.nav_buildings[i], LV_OPA_COVER, 0);
@@ -1554,7 +1776,8 @@ void create_navigation_page() {
     // future online provider must simplify its response to the same limit.
     for(std::uint8_t i = 0; i < MOTO_UI_ROAD_POLYLINE_CAPACITY; ++i) {
         ui.nav_roads[i] = create_map_polyline(ui.nav_map, ui.nav_road_lines[i]);
-        lv_obj_set_size(ui.nav_roads[i], MOTO_UI_CANVAS_WIDTH, px(232));
+        ui.nav_road_lines[i].road_surface = true;
+        lv_obj_set_size(ui.nav_roads[i], MOTO_UI_CANVAS_WIDTH, MOTO_UI_CANVAS_HEIGHT);
         lv_obj_set_style_line_width(ui.nav_roads[i], px(3), 0);
         lv_obj_set_style_line_color(ui.nav_roads[i], kRoadGray, 0);
         lv_obj_set_style_line_opa(ui.nav_roads[i], LV_OPA_COVER, 0);
@@ -1563,23 +1786,29 @@ void create_navigation_page() {
     }
 
     ui.nav_route_shadow = create_map_polyline(ui.nav_map, ui.nav_route_shadow_line);
-    lv_obj_set_size(ui.nav_route_shadow, MOTO_UI_CANVAS_WIDTH, px(232));
-    lv_obj_set_style_line_width(ui.nav_route_shadow, px(13), 0);
-    lv_obj_set_style_line_color(ui.nav_route_shadow, kGraphite, 0);
+    ui.nav_route_shadow_line.road_surface = true;
+    lv_obj_move_to_index(ui.nav_route_shadow, lv_obj_get_index(ui.nav_roads[0]));
+    lv_obj_set_size(ui.nav_route_shadow, MOTO_UI_CANVAS_WIDTH, MOTO_UI_CANVAS_HEIGHT);
+    lv_obj_set_style_line_width(ui.nav_route_shadow, px(28), 0);
+    lv_obj_set_style_line_color(ui.nav_route_shadow, kRoadMajor, 0);
     lv_obj_set_style_line_rounded(ui.nav_route_shadow, true, 0);
     ui.nav_route = create_map_polyline(ui.nav_map, ui.nav_route_line);
-    lv_obj_set_size(ui.nav_route, MOTO_UI_CANVAS_WIDTH, px(232));
+    ui.nav_route_line.road_surface = true;
+    lv_obj_set_size(ui.nav_route, MOTO_UI_CANVAS_WIDTH, MOTO_UI_CANVAS_HEIGHT);
     lv_obj_set_style_line_width(ui.nav_route, px(6), 0);
-    lv_obj_set_style_line_color(ui.nav_route, kWhite, 0);
+    lv_obj_set_style_line_color(ui.nav_route, kMapBlue, 0);
     lv_obj_set_style_line_rounded(ui.nav_route, true, 0);
     ui.nav_route_motion_timer = lv_timer_create(route_motion_tick,
                                                  kRouteMotionFrameMs,
                                                  nullptr);
 
+    auto *names = make_layer(ui.nav_map);
+    lv_obj_remove_flag(names, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(names, draw_road_names, LV_EVENT_DRAW_MAIN, nullptr);
     ui.nav_marker = lv_obj_create(ui.nav_map);
     lv_obj_remove_style_all(ui.nav_marker);
     lv_obj_set_size(ui.nav_marker, px(35), px(37));
-    lv_obj_set_pos(ui.nav_marker, px(163), px(177));
+    lv_obj_set_pos(ui.nav_marker, px(163), px(272));
     lv_obj_clear_flag(ui.nav_marker, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(ui.nav_marker, draw_vehicle_marker,
                         LV_EVENT_DRAW_MAIN_END, nullptr);
@@ -1592,32 +1821,47 @@ void create_navigation_page() {
     // The next action is the navigation page's single visual hero. The short
     // road window above is deliberately quieter and contains no fake side
     // streets; this standard symbol must be understood in one glance.
+    ui.nav_card = make_layer(page);
+    lv_obj_set_size(ui.nav_card, px(224), px(68));
+    lv_obj_align(ui.nav_card, LV_ALIGN_TOP_MID, 0, px(39));
+    lv_obj_set_style_radius(ui.nav_card, px(16), 0);
+    lv_obj_set_style_bg_color(ui.nav_card, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(ui.nav_card, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(ui.nav_card, 1, 0);
+    lv_obj_set_style_border_color(ui.nav_card, kBuildingLandmark, 0);
+    lv_obj_remove_flag(ui.nav_card, LV_OBJ_FLAG_CLICKABLE);
     ui.nav_maneuver = lv_obj_create(page);
     lv_obj_remove_style_all(ui.nav_maneuver);
-    lv_obj_set_size(ui.nav_maneuver, px(116), px(108));
-    lv_obj_set_pos(ui.nav_maneuver, px(29), px(220));
+    lv_obj_set_size(ui.nav_maneuver, px(48), px(48));
+    lv_obj_set_pos(ui.nav_maneuver, px(78), px(49));
     lv_obj_clear_flag(ui.nav_maneuver, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(ui.nav_maneuver, draw_maneuver_icon,
                         LV_EVENT_DRAW_MAIN_END, nullptr);
 
-    ui.nav_distance = make_label(page, &lv_font_montserrat_48, kWhite, "300");
+    ui.nav_road_label = make_label(page, &moto_font_nav_16, kMapInk, "");
+    lv_obj_set_width(ui.nav_road_label, px(143));
+    lv_label_set_long_mode(ui.nav_road_label, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_pos(ui.nav_road_label, px(136), px(79));
+    ui.nav_distance = make_label(page, &lv_font_montserrat_28, kMapInk, "300");
     ui.nav_unit = make_label(page, &lv_font_montserrat_20, kQuiet, "m");
 
-    ui.nav_limit = lv_obj_create(page);
-    lv_obj_set_size(ui.nav_limit, px(61), px(61));
+    ui.nav_speed_badge = lv_obj_create(page);
+    lv_obj_set_size(ui.nav_speed_badge, px(61), px(61));
     // Keep the optional demo/SDK-provided value inside the circular safe area.
     // Real AMap Web-Service snapshots use zero and remain hidden because that
     // API does not return a road speed limit.
-    lv_obj_set_pos(ui.nav_limit, px(248), px(238));
-    lv_obj_set_style_radius(ui.nav_limit, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(ui.nav_limit, kWhite, 0);
-    lv_obj_set_style_bg_opa(ui.nav_limit, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(ui.nav_limit, kRed, 0);
-    lv_obj_set_style_border_width(ui.nav_limit, px(6), 0);
-    lv_obj_set_style_pad_all(ui.nav_limit, 0, 0);
-    lv_obj_clear_flag(ui.nav_limit, LV_OBJ_FLAG_CLICKABLE);
-    ui.nav_limit_value = make_label(ui.nav_limit, &lv_font_montserrat_28, kBlack, "70");
-    lv_obj_center(ui.nav_limit_value);
+    lv_obj_set_pos(ui.nav_speed_badge, px(254), px(223));
+    lv_obj_set_style_radius(ui.nav_speed_badge, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(ui.nav_speed_badge, kWhite, 0);
+    lv_obj_set_style_bg_opa(ui.nav_speed_badge, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(ui.nav_speed_badge, kBuildingLandmark, 0);
+    lv_obj_set_style_border_width(ui.nav_speed_badge, 1, 0);
+    lv_obj_set_style_pad_all(ui.nav_speed_badge, 0, 0);
+    lv_obj_clear_flag(ui.nav_speed_badge, LV_OBJ_FLAG_CLICKABLE);
+    ui.nav_speed_value = make_label(ui.nav_speed_badge, &lv_font_montserrat_28, kBlack, "70");
+    lv_obj_align(ui.nav_speed_value, LV_ALIGN_CENTER, 0, -px(6));
+    auto *speed_unit = make_label(ui.nav_speed_badge, &lv_font_montserrat_16, kMapInk, "km/h");
+    lv_obj_align(speed_unit, LV_ALIGN_CENTER, 0, px(14));
 
     ui.nav_progress = lv_arc_create(page);
     lv_obj_set_size(ui.nav_progress, px(316), px(316));
@@ -1632,7 +1876,7 @@ void create_navigation_page() {
     lv_obj_set_style_arc_color(ui.nav_progress, kGraphite, LV_PART_MAIN);
     lv_obj_set_style_arc_width(ui.nav_progress, px(4), LV_PART_INDICATOR);
     lv_obj_set_style_arc_color(ui.nav_progress, kIce, LV_PART_INDICATOR);
-    lv_obj_move_to_index(ui.nav_progress, 0);
+    lv_obj_add_flag(ui.nav_progress, LV_OBJ_FLAG_HIDDEN);
 
     // Connection lifecycle overlay. The composition follows the same circular
     // safe area as the navigation instrument and intentionally uses one hero

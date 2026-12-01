@@ -1,4 +1,8 @@
 #include <cstdint>
+#include "doudou_standby.hpp"
+#include "standby_clock.hpp"
+
+extern const std::uint8_t standby_data[] asm("_binary_doudou_portrait_bin_start");
 
 #include "ble_nav_transport_nimble.h"
 #include "board_port.h"
@@ -75,6 +79,7 @@ void power_button_task(void*) {
     } else if (now_ms - pressed_since_ms >= kPowerHoldMs) {
       ESP_LOGI(kTag, "PWR held for 3 seconds; requesting shutdown");
       if (board_port_lock(UINT32_MAX)) {
+        stop_doudou_standby();
         moto_nav_ui_show_power_off_screen();
         board_port_unlock();
       }
@@ -165,7 +170,7 @@ extern "C" void app_main(void) {
 
   moto_nav_ui_create();
   static moto::nav::NavPresenter presenter;
-  static PhoneNavBridge phone_bridge(presenter);
+  static PhoneNavBridge phone_bridge(presenter, set_doudou_navigation_active);
   static BleNavTransport transport;
   // NavSnapshot contains the complete bounded roads/buildings window and is
   // several kilobytes.  A temporary here inflates app_main's stack frame for
@@ -177,6 +182,7 @@ extern "C" void app_main(void) {
   presenter.apply_to_lvgl();
   moto_nav_ui_set_music_page_enabled(0);
   phone_bridge.install_ui_callbacks();
+  start_doudou_standby(standby_data, standby_local_minute);
   board_port_unlock();
 
   if (!phone_bridge.start_renderer()) {

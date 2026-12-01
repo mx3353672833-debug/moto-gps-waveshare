@@ -437,6 +437,9 @@ Error validate(const MapScene& value) {
            longitude_delta <= kMaxMapSceneCoordinateDeltaE6;
   };
   for (const MapRoadPolyline& road : value.roads) {
+    if (road.name.size() > 39 || road.forward_lanes.size() > 8 || road.backward_lanes.size() > 8 ||
+        road.forward_lanes.find_first_not_of("01234567") != std::string::npos ||
+        road.backward_lanes.find_first_not_of("01234567") != std::string::npos) return Error::OutOfRange;
     if (!valid_map_road_class(road.road_class)) {
       return Error::InvalidEnum;
     }
@@ -600,7 +603,13 @@ BytesResult encode_payload(const T& value) {
       }
     };
     for (const MapRoadPolyline& road : value.roads) {
-      writer.u8(static_cast<std::uint8_t>(road.road_class));
+      const bool details = !road.name.empty() || !road.forward_lanes.empty() || !road.backward_lanes.empty();
+      writer.u8(static_cast<std::uint8_t>(road.road_class) | (details ? 0x80 : 0));
+      if (details) {
+        writer.string_u8(road.name);
+        writer.string_u8(road.forward_lanes);
+        writer.string_u8(road.backward_lanes);
+      }
       write_points(road.points);
     }
     for (const MapBuildingFootprint& building : value.buildings) {
@@ -854,7 +863,13 @@ MessageResult decode_map_scene(ByteView payload) {
       value.roads.reserve(road_count);
       for (std::size_t i = 0; i < road_count && reader.ok(); ++i) {
         MapRoadPolyline road;
-        road.road_class = static_cast<MapRoadClass>(reader.u8());
+        const auto tag = reader.u8();
+        road.road_class = static_cast<MapRoadClass>(tag & 0x7f);
+        if (tag & 0x80) {
+          road.name = reader.string_u8(39);
+          road.forward_lanes = reader.string_u8(8);
+          road.backward_lanes = reader.string_u8(8);
+        }
         const std::size_t point_count = reader.u8();
         road_point_count += point_count;
         if (point_count < 2 || road_point_count > kMaxMapSceneRoadPoints) {
@@ -1433,7 +1448,8 @@ bool MediaState::operator==(const MediaState& rhs) const noexcept {
 
 bool MapRoadPolyline::operator==(
     const MapRoadPolyline& rhs) const noexcept {
-  return road_class == rhs.road_class && points == rhs.points;
+  return road_class == rhs.road_class && points == rhs.points && name == rhs.name &&
+         forward_lanes == rhs.forward_lanes && backward_lanes == rhs.backward_lanes;
 }
 
 bool MapBuildingFootprint::operator==(

@@ -605,13 +605,17 @@ final class SurroundingMapStore: ObservableObject {
         var buildings: [OfflineMapBuilding] = []
         var roadKeys: Set<RoadKey> = []
         var buildingKeys: Set<RoadKey> = []
-        let backup = includeFallback ? fallback?.query(around: origin, radiusM: 500, revision: 0) : nil
-        for road in documents.flatMap(\.roads) + (backup?.roads ?? []) {
+        let cachedRoads = documents.flatMap(\.roads)
+        let needsDetails = !cachedRoads.contains { $0.forwardLanes != nil || $0.backwardLanes != nil }
+        let backup = includeFallback || needsDetails ? fallback?.query(around: origin, radiusM: 500, revision: 0) : nil
+        let offlineRoads = backup?.roads ?? []
+        let useOfflineRoads = needsDetails && offlineRoads.contains { $0.name != nil || $0.forwardLanes != nil || $0.backwardLanes != nil }
+        for road in useOfflineRoads ? offlineRoads : cachedRoads + (includeFallback ? offlineRoads : []) {
             if roadKeys.insert(RoadKey(id: road.osmWayID, kind: road.roadClass, points: road.points)).inserted {
                 roads.append(road)
             }
         }
-        for building in documents.flatMap(\.buildings) + (backup?.buildings ?? []) {
+        for building in documents.flatMap(\.buildings) + (includeFallback ? backup?.buildings ?? [] : []) {
             if buildingKeys.insert(RoadKey(id: building.osmWayID, kind: building.buildingClass, points: building.points)).inserted {
                 buildings.append(building)
             }

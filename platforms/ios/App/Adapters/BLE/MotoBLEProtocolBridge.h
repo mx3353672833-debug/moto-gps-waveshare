@@ -57,6 +57,9 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 @interface MotoBLEMapRoadInput : NSObject
+@property(nonatomic, copy) NSString *roadName;
+@property(nonatomic, copy) NSString *forwardLanes;
+@property(nonatomic, copy) NSString *backwardLanes;
 @property(nonatomic, copy) NSString *className;
 @property(nonatomic, copy) NSArray<MotoBLEMapPointInput *> *points;
 @end

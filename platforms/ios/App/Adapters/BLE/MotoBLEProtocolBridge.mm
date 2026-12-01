@@ -186,6 +186,9 @@ moto::ble::MapScene MapSceneFromInput(MotoBLEMapSceneInput *input) {
   for (MotoBLEMapRoadInput *source in input.roads) {
     moto::ble::MapRoadPolyline road;
     road.road_class = MapRoadClassFromName(source.className);
+    road.name = source.roadName.UTF8String ?: "";
+    road.forward_lanes = source.forwardLanes.UTF8String ?: "";
+    road.backward_lanes = source.backwardLanes.UTF8String ?: "";
     road.points.reserve(source.points.count);
     for (MotoBLEMapPointInput *point in source.points) {
       road.points.push_back({point.latitudeE6, point.longitudeE6});

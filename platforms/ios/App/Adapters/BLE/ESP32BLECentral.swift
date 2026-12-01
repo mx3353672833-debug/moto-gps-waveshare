@@ -179,6 +179,7 @@ final class ESP32BLECentral: NSObject {
     // UUIDs belong to the CoreBluetooth transport adapter; the byte format is
     // implemented only by shared/ble_protocol through MotoBLEProtocolBridge.
     private static let serviceUUID = CBUUID(string: MotoBLEProtocolCodec.serviceUUIDString())
+    private static let clockUUID = CBUUID(string: "7E57A003-B50C-4B6A-9C57-40A54E8E1000")
     private static let phoneToDeviceUUID = CBUUID(string: MotoBLEProtocolCodec.phoneToDeviceUUIDString())
     private static let deviceToPhoneUUID = CBUUID(string: MotoBLEProtocolCodec.deviceToPhoneUUIDString())
 
@@ -427,7 +428,7 @@ final class ESP32BLECentral: NSObject {
             } else {
                 trace("using restored navigation service; rediscovering characteristics")
                 candidate.discoverCharacteristics(
-                    [Self.phoneToDeviceUUID, Self.deviceToPhoneUUID],
+                    [Self.phoneToDeviceUUID, Self.deviceToPhoneUUID, Self.clockUUID],
                     for: service
                 )
             }
@@ -561,6 +562,13 @@ final class ESP32BLECentral: NSObject {
                 handshakeTask?.cancel()
                 handshakeTask = nil
                 protocolReady = true
+                if let peripheral, let rx = phoneToDeviceCharacteristic,
+                   rx.properties.contains(.writeWithoutResponse) {
+                    let parts = Calendar.current.dateComponents([.hour, .minute, .second], from: Date())
+                    if let hour = parts.hour, let minute = parts.minute, let second = parts.second {
+                        peripheral.writeValue(Data([0x54, 0x4D, 0x31, UInt8(hour), UInt8(minute), UInt8(second)]), for: rx, type: .withoutResponse)
+                    }
+                }
                 peerCapabilities = value.capabilities
                 // A physical connection is not healthy until service discovery,
                 // subscription and the full application handshake all succeed.
@@ -880,7 +888,7 @@ final class ESP32BLECentral: NSObject {
         else { return }
 
         do {
-            let frames = try codec.encodeMapScene(scene.makeBLEInput())
+            let frames = try codec.encodeMapScene(scene.makeBLEInput(withDetails: peerCapabilities & (1 << 8) != 0))
             let sequence = codec.lastEncodedSequence
             mapSceneDelivery.queued(revision: scene.revision, sequence: sequence)
             mapSceneFinalFrame = frames.last
@@ -1295,7 +1303,7 @@ extension ESP32BLECentral: @preconcurrency CBPeripheralDelegate {
         }
         trace("navigation service discovered")
         peripheral.discoverCharacteristics(
-            [Self.phoneToDeviceUUID, Self.deviceToPhoneUUID],
+            [Self.phoneToDeviceUUID, Self.deviceToPhoneUUID, Self.clockUUID],
             for: service
         )
     }

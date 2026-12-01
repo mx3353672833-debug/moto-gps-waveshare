@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstring>
+#include <atomic>
+#include "standby_clock.hpp"
 
 #include "ble_event_filter.hpp"
 #include "connection_epoch_gate.hpp"
@@ -35,7 +37,27 @@ const ble_uuid128_t kTxUuid = BLE_UUID128_INIT(
     0x00, 0x10, 0x8e, 0x4e, 0xa5, 0x40, 0x57, 0x9c,
     0x6a, 0x4b, 0x0c, 0xb5, 0x02, 0xa0, 0x57, 0x7e);
 
-ble_gatt_chr_def g_characteristics[3]{};
+const ble_uuid128_t kClockUuid = BLE_UUID128_INIT(
+    0x00, 0x10, 0x8e, 0x4e, 0xa5, 0x40, 0x57, 0x9c,
+    0x6a, 0x4b, 0x0c, 0xb5, 0x03, 0xa0, 0x57, 0x7e);
+std::atomic<int> local_clock_offset{-1};
+int uptime_seconds_today() {
+  return static_cast<int>((esp_timer_get_time() / 1000000) % 86400);
+}
+int sync_local_clock(std::uint16_t, std::uint16_t, ble_gatt_access_ctxt* context, void*) {
+  std::uint8_t clock[3];
+  std::uint16_t copied = 0;
+  if (OS_MBUF_PKTLEN(context->om) != sizeof(clock) ||
+      ble_hs_mbuf_to_flat(context->om, clock, sizeof(clock), &copied) != 0 ||
+      copied != sizeof(clock) || clock[0] >= 24 || clock[1] >= 60 || clock[2] >= 60) {
+    return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+  }
+  const int seconds = clock[0] * 3600 + clock[1] * 60 + clock[2];
+  local_clock_offset.store((86400 + seconds - uptime_seconds_today()) % 86400);
+  return 0;
+}
+
+ble_gatt_chr_def g_characteristics[4]{};
 ble_gatt_svc_def g_services[2]{};
 std::uint16_t g_rx_value_handle = 0;
 
@@ -44,6 +66,11 @@ std::uint64_t monotonic_ms() {
 }
 
 }  // namespace
+
+int standby_local_minute() {
+  const int offset = local_clock_offset.load();
+  return offset < 0 ? -1 : (uptime_seconds_today() + offset) % 86400 / 60;
+}
 
 BleNavTransport* BleNavTransport::active_instance_ = nullptr;
 
@@ -154,6 +181,9 @@ int BleNavTransport::register_gatt_service() {
       BLE_GATT_CHR_F_NOTIFY | BLE_GATT_CHR_F_NOTIFY_INDICATE_ENC;
   // The handle is written during GATT registration, before host sync.
   g_characteristics[1].val_handle = &tx_value_handle_;
+  g_characteristics[2].uuid = &kClockUuid.u;
+  g_characteristics[2].access_cb = sync_local_clock;
+  g_characteristics[2].flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP | BLE_GATT_CHR_F_WRITE_ENC;
 
   std::memset(g_services, 0, sizeof(g_services));
   g_services[0].type = BLE_GATT_SVC_TYPE_PRIMARY;
@@ -179,6 +209,14 @@ int BleNavTransport::gatt_access(std::uint16_t,
   }
 
   const std::uint16_t length = OS_MBUF_PKTLEN(context->om);
+  if (length == 6) {
+    std::uint8_t header[3];
+    if (os_mbuf_copydata(context->om, 0, sizeof(header), header) == 0 &&
+        std::memcmp(header, "TM1", sizeof(header)) == 0) {
+      os_mbuf_adj(context->om, sizeof(header));
+      return sync_local_clock(0, 0, context, nullptr);
+    }
+  }
   if (length < moto::ble::kFrameOverhead ||
       length > kMaximumFrameSize) {
     return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
@@ -619,7 +657,7 @@ void BleNavTransport::send_connection_status(
                         moto::ble::CapabilityTouchCommands |
                         moto::ble::CapabilityMusicCommands |
                         moto::ble::CapabilityCommandAck |
-                        moto::ble::CapabilityMapScene;
+                        moto::ble::CapabilityMapScene | moto::ble::CapabilityRoadDetails;
   status.session_id = session_id;
   status.max_frame_size =
       static_cast<std::uint16_t>(negotiated_frame_size());

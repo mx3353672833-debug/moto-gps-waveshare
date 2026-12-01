@@ -8,6 +8,7 @@ import { VectorTile } from "@mapbox/vector-tile";
 import { PbfReader } from "pbf";
 
 import { wgs84ToGcj02 } from "./coordinates.js";
+import { roadDetails } from './road-details.js';
 import { MapDiskCache, MAXIMUM_TILE_BYTES } from "./map-cache.js";
 import { createSemaphore, readLimitedBody } from "./map-http.js";
 
@@ -93,7 +94,8 @@ export function transformVectorTile(data, { z, x, y, revision, retrievedAt = new
           const lines = geometry.type === "LineString" ? [geometry.coordinates] : geometry.coordinates;
           for (const line of lines) {
             const vertices = points(line);
-            if (vertices.length >= 2) result.roads.push({ class: roadClass(detail), points_e6: vertices });
+            if (vertices.length >= 2) result.roads.push({ class: roadClass(detail), points_e6: vertices,
+              ...roadDetails(properties) });
           }
         } else {
           // Ignore address points and elevated building parts: footprints use each polygon's outer ring.

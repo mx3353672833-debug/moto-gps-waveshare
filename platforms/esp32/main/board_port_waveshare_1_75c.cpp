@@ -2,6 +2,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <algorithm>
+#include <cstring>
 
 #include "bsp/display.h"
 #include "bsp/esp-bsp.h"
@@ -26,11 +28,8 @@
 
 namespace {
 constexpr char kTag[] = "board_waveshare";
-// Keep internal SRAM available for BLE and heading task stacks. Two 320-row
-// PSRAM buffers reduce repeated map traversal and still overlap drawing with
-// QSPI DMA. A 32-row internal-buffer experiment exhausted BLE startup memory.
-constexpr std::uint16_t kDrawBufferHeight = 320;
-constexpr bool kDrawBuffersUsePsram = true;
+constexpr std::uint16_t kDrawBufferHeight = 12;
+constexpr bool kDrawBuffersUsePsram = false;
 constexpr std::size_t kLvglExtraPoolBytes = 2U * 1024U * 1024U;
 static_assert(kLvglExtraPoolBytes <= LV_MEM_POOL_EXPAND_SIZE,
               "LVGL TLSF must support the board's extra PSRAM pool");
@@ -61,6 +60,33 @@ constexpr std::uint8_t kAxp2101KeyTimingRegister = 0x27;
 constexpr std::uint8_t kAxp2101PowerOffTimingMask = 0x0C;
 lv_display_t* display = nullptr;
 esp_lcd_panel_handle_t panel = nullptr;
+std::uint8_t* transfer_pixels = nullptr;
+SemaphoreHandle_t transfer_done = nullptr;
+
+bool IRAM_ATTR frame_transfer_done(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t*, void*) {
+  BaseType_t awakened = pdFALSE;
+  xSemaphoreGiveFromISR(transfer_done, &awakened);
+  return awakened == pdTRUE;
+}
+
+void flush_rendered_area(lv_display_t* target, const lv_area_t* area, std::uint8_t* pixels) {
+  const int width = lv_area_get_width(area);
+  const int stride = lv_display_get_buf_active(target)->header.stride;
+  for (int top = area->y1; top <= area->y2; top += kDrawBufferHeight) {
+    const int rows = std::min<int>(kDrawBufferHeight, area->y2 - top + 1);
+    for (int row = 0; row < rows; ++row) {
+      std::memcpy(transfer_pixels + row * width * 2, pixels + (top - area->y1 + row) * stride, width * 2);
+    }
+    lv_draw_sw_rgb565_swap(transfer_pixels, width * rows);
+    const auto result = esp_lcd_panel_draw_bitmap(panel, area->x1, top, area->x2 + 1, top + rows, transfer_pixels);
+    if (result != ESP_OK) {
+      ESP_LOGE(kTag, "frame transfer failed: %s", esp_err_to_name(result));
+      break;
+    }
+    xSemaphoreTake(transfer_done, portMAX_DELAY);
+  }
+  lv_display_flush_ready(target);
+}
 i2c_master_dev_handle_t pmic = nullptr;
 bool display_revealed = false;
 void* lvgl_extra_pool_storage = nullptr;
@@ -247,7 +273,7 @@ esp_err_t initialize_hidden_panel(std::size_t maximum_transfer_size,
   // GDMA. Without this flag esp_lcd allocates and copies into a same-sized
   // internal bounce buffer for every flush, which caused the old large-buffer
   // configuration to fail once NimBLE was active.
-  io_config.flags.psram_dma_direct = true;
+  io_config.flags.psram_dma_direct = kDrawBuffersUsePsram;
   esp_lcd_panel_io_handle_t new_panel_io = nullptr;
   ESP_RETURN_ON_ERROR(
       esp_lcd_new_panel_io_spi(
@@ -866,12 +892,22 @@ extern "C" esp_err_t board_port_init(void) {
           ESP_LV_ADAPTER_ROTATE_0);
   display_config.profile.buffer_height = kDrawBufferHeight;
   display_config.profile.use_psram = kDrawBuffersUsePsram;
-  display_config.profile.require_double_buffer = true;
+  display_config.profile.require_double_buffer = false;
   display = esp_lv_adapter_register_display(&display_config);
   if (display == nullptr) {
     ESP_LOGE(kTag, "LVGL could not register the CO5300 display");
     return ESP_FAIL;
   }
+  constexpr size_t frame_bytes = MOTO_DISPLAY_WIDTH * MOTO_DISPLAY_HEIGHT * 2;
+  void* frame_pixels = heap_caps_aligned_alloc(64, frame_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  transfer_done = xSemaphoreCreateBinary();
+  if (!frame_pixels || !transfer_done) return ESP_ERR_NO_MEM;
+  transfer_pixels = lv_display_get_buf_active(display)->data;
+  esp_lcd_panel_io_callbacks_t frame_callbacks{};
+  frame_callbacks.on_color_trans_done = frame_transfer_done;
+  ESP_RETURN_ON_ERROR(esp_lcd_panel_io_register_event_callbacks(panel_io, &frame_callbacks, nullptr), kTag, "frame completion callback");
+  lv_display_set_buffers(display, frame_pixels, nullptr, frame_bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
+  lv_display_set_flush_cb(display, flush_rendered_area);
   ESP_RETURN_ON_ERROR(
       esp_lv_adapter_set_area_rounder_cb(display, round_draw_area, nullptr),
       kTag, "CO5300 area rounder registration failed");
@@ -924,7 +960,7 @@ extern "C" esp_err_t board_port_init(void) {
 
   ESP_LOGI(
       kTag,
-      "CO5300 + CST9217 ready at %dx%d RGB565 (dual %s %u-row buffers, "
+      "CO5300 + CST9217 ready at %dx%d RGB565 (PSRAM render surface, %s %u-row DMA staging, "
       "direct DMA, QSPI queue depth %d)",
       MOTO_DISPLAY_WIDTH, MOTO_DISPLAY_HEIGHT,
       kDrawBuffersUsePsram ? "PSRAM" : "internal SRAM",

@@ -20,7 +20,9 @@ class PhoneNavBridge {
                                 std::uint8_t frame_flags,
                                 void* context);
 
-  explicit PhoneNavBridge(moto::nav::NavPresenter& presenter);
+  using NavigationActivityCallback = void (*)(bool active);
+  explicit PhoneNavBridge(moto::nav::NavPresenter& presenter,
+                          NavigationActivityCallback navigation_activity = nullptr);
 
   void set_sender(SendCallback callback, void* context) noexcept;
   void install_ui_callbacks();
@@ -87,6 +89,9 @@ class PhoneNavBridge {
                                  std::uint64_t elapsed_ms);
 
   moto::nav::NavPresenter& presenter_;
+  NavigationActivityCallback navigation_activity_;
+  bool phone_navigating_ = false;
+  moto::ble::DisplayPage last_phone_page_ = moto::ble::DisplayPage::Navigation;
   moto::nav::NavSnapshot snapshot_{};
   // Only the render task writes these retained copies. They let state_mutex_
   // be released before waiting for LVGL or running the relatively expensive

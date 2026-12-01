@@ -15,6 +15,7 @@ enum SQLiteOfflineMapError: Error, Equatable {
 final class SQLiteOfflineMapSceneIndex: OfflineMapSceneQuerying, @unchecked Sendable {
     private let database: OpaquePointer
     private let lock = NSLock()
+    private let hasRoadDetails: Bool
 
     init(url: URL) throws {
         var handle: OpaquePointer?
@@ -29,6 +30,9 @@ final class SQLiteOfflineMapSceneIndex: OfflineMapSceneQuerying, @unchecked Send
             throw SQLiteOfflineMapError.cannotOpen(result)
         }
         database = handle
+        var probe: OpaquePointer?
+        hasRoadDetails = sqlite3_prepare_v2(handle, "SELECT name,forward_lanes,backward_lanes FROM roads LIMIT 0", -1, &probe, nil) == SQLITE_OK
+        sqlite3_finalize(probe)
         do {
             guard try Self.metadataValue("schema_version", database: handle) == "1",
                   try Self.metadataValue("coordinate_system", database: handle) == "GCJ-02",
@@ -104,7 +108,7 @@ final class SQLiteOfflineMapSceneIndex: OfflineMapSceneQuerying, @unchecked Send
         origin: OfflineMapPointE6
     ) throws -> [OfflineMapRoad] {
         let sql = """
-        SELECT r.osm_way_id, r.class, r.points
+        SELECT r.osm_way_id, r.class, r.points, \(hasRoadDetails ? "r.name,r.forward_lanes,r.backward_lanes" : "NULL,NULL,NULL")
         FROM road_rtree AS x
         JOIN roads AS r ON r.id = x.id
         WHERE x.max_lat_e6 >= ?1 AND x.min_lat_e6 <= ?2
@@ -129,6 +133,9 @@ final class SQLiteOfflineMapSceneIndex: OfflineMapSceneQuerying, @unchecked Send
                   points.count >= 2
             else { continue }
             result.append(OfflineMapRoad(
+                name: sqlite3_column_text(statement, 3).map { String(cString: $0) },
+                forwardLanes: sqlite3_column_text(statement, 4).map { String(cString: $0) },
+                backwardLanes: sqlite3_column_text(statement, 5).map { String(cString: $0) },
                 osmWayID: sqlite3_column_type(statement, 0) == SQLITE_NULL
                     ? nil : sqlite3_column_int64(statement, 0),
                 roadClass: Self.roadClass(sqlite3_column_int(statement, 1)),

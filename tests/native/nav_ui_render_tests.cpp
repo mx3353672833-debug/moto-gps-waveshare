@@ -4,6 +4,9 @@
 // transitions and label/geometry residue cleanup.
 
 #include "moto_nav_ui.h"
+#include "doudou_standby.hpp"
+#include <fstream>
+#include <iterator>
 
 #include <lvgl.h>
 
@@ -415,12 +418,130 @@ void test_diagonal_map_pixels_are_independent_of_partial_buffer_height() {
 
 }  // namespace
 
+static void test_standby() {
+  moto_nav_ui_create();
+  std::ifstream input(STANDBY_ASSET, std::ios::binary);
+  std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(input), {}};
+  CHECK(!bytes.empty());
+  CHECK(bytes.size() == 466 * 466 * 2 + 5 * 164 * 92 * 2);
+  auto* screen = lv_screen_active();
+  auto* button = lv_button_create(screen);
+  lv_obj_set_size(button, 100, 100);
+  lv_obj_center(button);
+  static int clicks = 0;
+  lv_obj_add_event_cb(button, [](lv_event_t*) { ++clicks; }, LV_EVENT_CLICKED, nullptr);
+  static bool pressed = false;
+  auto* pointer = lv_indev_create();
+  lv_indev_set_type(pointer, LV_INDEV_TYPE_POINTER);
+  lv_indev_set_read_cb(pointer, [](lv_indev_t*, lv_indev_data_t* data) {
+    data->point = {233, 233};
+    data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+  });
+  static int clock_minute = 608;
+  start_doudou_standby(bytes.data(), [] { return clock_minute; });
+  pump();
+  auto* overlay = lv_obj_get_child(lv_layer_top(), -1);
+  const auto open_eyes = frame_hash();
+  pump(320);
+  CHECK(frame_hash() != open_eyes);
+  auto* label = lv_obj_get_child(lv_obj_get_child(overlay, 2), 0);
+  CHECK(std::string(lv_label_get_text(label)) == "10:08");
+  for (int sample : {608, 671, 754, 0, 1439, -1}) {
+    clock_minute = sample;
+    pump(60);
+    lv_area_t badge;
+    lv_obj_get_coords(lv_obj_get_parent(label), &badge);
+    int left = badge.x2;
+    int right = badge.x1;
+    for (int row = badge.y1 + 9; row <= badge.y2 - 9; ++row) {
+      for (int column = badge.x1 + 6; column <= badge.x2 - 6; ++column) {
+        uint16_t pixel;
+        std::memcpy(&pixel, &shadow_frame[(row * kWidth + column) * 2], sizeof(pixel));
+        if (((pixel >> 5) & 63) < 30) {
+          left = std::min(left, column);
+          right = std::max(right, column);
+        }
+      }
+    }
+    CHECK(left < right);
+    CHECK(std::abs((left - badge.x1) - (badge.x2 - right)) <= 1);
+  }
+  for (int cycle = 0; cycle < 2; ++cycle) {
+    CHECK(!lv_obj_has_flag(overlay, LV_OBJ_FLAG_HIDDEN));
+    pressed = true;
+    lv_indev_read(pointer);
+    CHECK(lv_obj_has_flag(overlay, LV_OBJ_FLAG_HIDDEN));
+    pressed = false;
+    lv_indev_read(pointer);
+    CHECK(clicks == cycle);
+    lv_tick_inc(299750);
+    lv_timer_handler();
+    CHECK(lv_obj_has_flag(overlay, LV_OBJ_FLAG_HIDDEN));
+    pressed = true;
+    lv_indev_read(pointer);
+    pressed = false;
+    lv_indev_read(pointer);
+    CHECK(clicks == cycle + 1);
+    lv_tick_inc(299750);
+    lv_timer_handler();
+    CHECK(lv_obj_has_flag(overlay, LV_OBJ_FLAG_HIDDEN));
+    lv_tick_inc(250);
+    lv_timer_handler();
+    CHECK(!lv_obj_has_flag(overlay, LV_OBJ_FLAG_HIDDEN));
+    CHECK(lv_screen_active() == screen);
+  }
+  set_doudou_navigation_active(true);
+  CHECK(lv_obj_has_flag(overlay, LV_OBJ_FLAG_HIDDEN));
+  lv_tick_inc(300000);
+  lv_timer_handler();
+  CHECK(lv_obj_has_flag(overlay, LV_OBJ_FLAG_HIDDEN));
+  set_doudou_navigation_active(false);
+  lv_tick_inc(299750);
+  lv_timer_handler();
+  CHECK(lv_obj_has_flag(overlay, LV_OBJ_FLAG_HIDDEN));
+  lv_tick_inc(250);
+  lv_timer_handler();
+  CHECK(!lv_obj_has_flag(overlay, LV_OBJ_FLAG_HIDDEN));
+  stop_doudou_standby();
+  lv_tick_inc(300000);
+  lv_timer_handler();
+  CHECK(lv_obj_has_flag(overlay, LV_OBJ_FLAG_HIDDEN));
+}
+
 int main(int argc, char **argv) {
   const int buffer_rows = argc > 1 ? std::atoi(argv[1]) : 40;
   const int extra_pool_bytes = argc > 2 ? std::atoi(argv[2]) : 0;
   if(buffer_rows < 1 || buffer_rows > kHeight) return EXIT_FAILURE;
   if(extra_pool_bytes < 0) return EXIT_FAILURE;
   init_display(buffer_rows, extra_pool_bytes);
+  if ((argc == 5 || argc == 6) && std::string(argv[3]) == "road-frame") {
+    moto_nav_ui_create();
+    moto_nav_ui_set_reduce_motion(1);
+    moto_nav_ui_set_phone_connection(MOTO_UI_PHONE_ONLINE);
+    auto state = base_state();
+    const moto_ui_point_t route[] = {{233,490},{233,375},{251,310},{266,254},{319,242},{464,230}};
+    std::copy(std::begin(route), std::end(route), state.route_points);
+    state.route_point_count = 6;
+    const moto_ui_point_t roads[] = {{233,490},{233,375},{251,310},{266,254},{275,185},{279,117},
+                                    {-25,300},{266,254},{319,242},{495,228},
+                                    {65,468},{168,295},{224,195},{252,128}};
+    std::copy(std::begin(roads), std::end(roads), state.road_points);
+    state.road_point_count = 14;
+    state.road_polyline_count = 3;
+    state.approach_percent = argc == 6 ? std::clamp(std::atoi(argv[5]),0,100) : 0;
+    state.road_polylines[0] = {0,6,1,"广通路","126",""};
+    state.road_polylines[1] = {6,4,2,"新泺大街","24","2"};
+    state.road_polylines[2] = {10,4,3};
+    moto_nav_ui_set_state(&state);
+    pump(260);
+    std::ofstream output(argv[4], std::ios::binary);
+    output.write(reinterpret_cast<const char*>(shadow_frame.data()), shadow_frame.size());
+    return output ? EXIT_SUCCESS : EXIT_FAILURE;
+  }
+  if (argc > 3 && std::string(argv[3]) == "standby") {
+    test_standby();
+    return failures ? EXIT_FAILURE : EXIT_SUCCESS;
+  }
 
   // Production cadence: the boot animation completes before the full UI is
   // created, so settle it before moto_nav_ui_create().

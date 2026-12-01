@@ -541,13 +541,16 @@ void test_imu_presentation_preserves_40hz_phase_and_stale_course_is_ignored() {
   bridge.on_imu_sample(0.0F, 1);
   moto::ble::NavigationSnapshot navigation;
   navigation.state = moto::ble::NavigationState::Navigating;
-  navigation.display_page = moto::ble::DisplayPage::Compass;
+  navigation.display_page = moto::ble::DisplayPage::Navigation;
   navigation.flags = moto::ble::NavigationHasFix;
   navigation.heading_cdeg = 9'000;
   navigation.speed_deci_kph = 360;
   CHECK(bridge.on_message(make_message(navigation, 1)) == moto::ble::AckStatus::Ok);
   pump(bridge);
   CHECK(moto::test::phone_nav_bridge_last_heading_deg() == 90);
+  navigation.display_page = moto::ble::DisplayPage::Compass;
+  CHECK(bridge.on_message(make_message(navigation, 2)) == moto::ble::AckStatus::Ok);
+  pump(bridge);
 
   const int before = moto::test::phone_nav_bridge_apply_count();
   for (std::uint64_t time = 8; time <= 1'000; time += 8) {
@@ -564,9 +567,34 @@ void test_imu_presentation_preserves_40hz_phase_and_stale_course_is_ignored() {
   CHECK(moto::test::phone_nav_bridge_last_heading_deg() == before_stale);
 }
 
+void test_phone_navigation_wakes_and_selects_map() {
+  static bool active;
+  for (const auto token : {moto::ble::route_token("live"),
+                           moto::ble::route_token(moto::demo::jinan_big_data::kRouteId)}) {
+    moto::nav::NavPresenter presenter;
+    PhoneNavBridge bridge(presenter, [](bool value) { active = value; });
+    bridge.on_link_state(true);
+    moto::ble::NavigationSnapshot snapshot;
+    snapshot.route_token = token;
+    snapshot.display_page = moto::ble::DisplayPage::Speed;
+    snapshot.state = moto::ble::NavigationState::Navigating;
+    active = false;
+    for (unsigned sequence : {1, 2}) {
+      CHECK(bridge.on_message(make_message(snapshot, sequence)) == moto::ble::AckStatus::Ok);
+      pump(bridge);
+      CHECK(active);
+      CHECK(presenter.ui_state().page == MOTO_UI_PAGE_NAVIGATION);
+    }
+    bridge.on_link_state(false);
+    pump(bridge);
+    CHECK(!active);
+  }
+}
+
 }  // namespace
 
 int main() {
+  test_phone_navigation_wakes_and_selects_map();
   test_sender_is_called_without_bridge_state_lock();
   test_navigation_and_touch_updates_are_serialized();
   test_ble_submission_never_waits_for_lvgl_and_retries_latest_state();

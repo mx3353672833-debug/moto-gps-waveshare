@@ -355,6 +355,10 @@ u8  building_count          0..16
 repeat road_count:
   u8 road_class             0 motorway, 1 primary, 2 secondary,
                             3 residential, 4 service, 5 other
+  if road_class & 0x80:     仅在设备声明 CapabilityRoadDetails (1<<8) 时发送
+    string_u8 name          UTF-8，最多 39 字节
+    string_u8 forward_lanes 顺折线方向，从行驶者左到右，最多 8 位
+    string_u8 backward_lanes 逆折线方向，按同样的驾驶视角排列
   u8 point_count            2..255；全帧道路点合计 <=192
   repeat point_count:
     svarint lat_delta_e6     相对 view_origin
@@ -367,6 +371,8 @@ repeat building_count:
     svarint lat_delta_e6     相对 view_origin
     svarint lon_delta_e6
 ```
+
+每个车道用一个 ASCII 数字编码，左转为 1、直行为 2、右转为 4，可按位组合。0 表示该车道转向未知，空串表示该方向无详情。
 
 建筑最后一点不得重复第一点，闭合边由渲染器补上。所有点必须在 origin 的经纬各
 `±100000 E6` 安全界内；App 仍应按 `radius_m` 做实际圆/矩形裁剪。完整 payload

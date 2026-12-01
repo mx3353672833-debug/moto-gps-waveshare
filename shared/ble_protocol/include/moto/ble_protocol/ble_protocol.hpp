@@ -273,6 +273,7 @@ enum Capability : std::uint32_t {
   CapabilityMusicCommands = 1U << 5U,
   CapabilityCommandAck = 1U << 6U,
   CapabilityMapScene = 1U << 7U,
+  CapabilityRoadDetails = 1U << 8U,
 };
 
 struct ConnectionStatus {
@@ -502,6 +503,9 @@ enum class MapBuildingClass : std::uint8_t {
 struct MapRoadPolyline {
   MapRoadClass road_class = MapRoadClass::Other;
   std::vector<GeoPointE6> points;
+  std::string name;
+  std::string forward_lanes;
+  std::string backward_lanes;
 
   bool operator==(const MapRoadPolyline& rhs) const noexcept;
 };

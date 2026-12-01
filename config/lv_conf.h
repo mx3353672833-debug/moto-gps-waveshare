@@ -34,7 +34,7 @@
 #define LV_USE_ANIMIMG 0
 #define LV_USE_CANVAS 0
 #define LV_USE_LOTTIE 0
-#define LV_USE_GIF 0
+#define LV_USE_GIF 1
 
 #if defined(__EMSCRIPTEN__)
 #define LV_USE_SDL 1

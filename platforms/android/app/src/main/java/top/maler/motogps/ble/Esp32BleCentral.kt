@@ -87,7 +87,7 @@ class Esp32BleCentral(
             onSnapshotChange?.invoke(value)
         }
 
-    private enum class Phase { IDLE, SCANNING, CONNECTING, NEGOTIATING_MTU, BONDING, DISCOVERING, SUBSCRIBING, HANDSHAKING, READY }
+    private enum class Phase { IDLE, SCANNING, CONNECTING, NEGOTIATING_MTU, BONDING, DISCOVERING, SUBSCRIBING, SYNCING_CLOCK, HANDSHAKING, READY }
 
     private val handler = Handler(Looper.getMainLooper())
     private val preferences = context.getSharedPreferences("moto_ble", Context.MODE_PRIVATE)
@@ -96,6 +96,7 @@ class Esp32BleCentral(
     private val engine = BleProtocolEngine(scope, goldenFixture)
 
     private val serviceUuid = UUID.fromString(BleProtocolCodec.serviceUuid)
+    private val clockUuid = UUID.fromString("7e57a003-b50c-4b6a-9c57-40a54e8e1000")
     private val phoneToDeviceUuid = UUID.fromString(BleProtocolCodec.phoneToDeviceUuid)
     private val deviceToPhoneUuid = UUID.fromString(BleProtocolCodec.deviceToPhoneUuid)
 
@@ -294,7 +295,7 @@ class Esp32BleCentral(
             handler.post {
                 if (source !== gatt || phase != Phase.SUBSCRIBING || descriptor.uuid != CCCD_UUID) return@post
                 when (status) {
-                    BluetoothGatt.GATT_SUCCESS -> finishProtocolSetup()
+                    BluetoothGatt.GATT_SUCCESS -> syncClock(source)
                     GATT_INSUFFICIENT_AUTHENTICATION, GATT_INSUFFICIENT_ENCRYPTION -> {
                         // The stack starts pairing on this error; wait for the
                         // bond and retry the encrypted CCCD write once.
@@ -312,6 +313,10 @@ class Esp32BleCentral(
 
         override fun onCharacteristicWrite(source: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
             handler.post {
+                if (source === gatt && characteristic.uuid == clockUuid && phase == Phase.SYNCING_CLOCK) {
+                    finishProtocolSetup()
+                    return@post
+                }
                 if (source !== gatt || characteristic.uuid != phoneToDeviceUuid) return@post
                 engine.onWriteComplete(status == BluetoothGatt.GATT_SUCCESS)
             }
@@ -469,6 +474,27 @@ class Esp32BleCentral(
             current.writeDescriptor(descriptor)
         }
         if (!accepted) recoverFromTransportError("设备通知订阅没有生效")
+    }
+
+    @Suppress("DEPRECATION")
+    private fun syncClock(current: BluetoothGatt) {
+        val clock = current.getService(serviceUuid)?.getCharacteristic(clockUuid)
+        if (clock == null) {
+            finishProtocolSetup()
+            return
+        }
+        phase = Phase.SYNCING_CLOCK
+        val now = java.util.Calendar.getInstance()
+        val value = byteArrayOf(now.get(java.util.Calendar.HOUR_OF_DAY).toByte(),
+            now.get(java.util.Calendar.MINUTE).toByte(), now.get(java.util.Calendar.SECOND).toByte())
+        val accepted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            current.writeCharacteristic(clock, value, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothStatusCodes.SUCCESS
+        } else {
+            clock.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            clock.value = value
+            current.writeCharacteristic(clock)
+        }
+        if (accepted) startStageTimeout(2000L) { finishProtocolSetup() } else finishProtocolSetup()
     }
 
     private fun finishProtocolSetup() {

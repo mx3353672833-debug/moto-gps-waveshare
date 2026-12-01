@@ -15,6 +15,8 @@ set(MOTO_SHARED_BLE_PROTOCOL_SOURCE
 idf_component_register(
     SRCS
         "app_main.cpp"
+        "${MOTO_REPOSITORY_ROOT}/shared/nav_ui/src/doudou_standby.cpp"
+        "${MOTO_REPOSITORY_ROOT}/shared/nav_ui/assets/doudou_clock_font.c"
         "ble_nav_transport_nimble.cpp"
         "board_port_waveshare_1_75c.cpp"
         "motion_heading_sensor.cpp"
@@ -23,6 +25,7 @@ idf_component_register(
         "${MOTO_SHARED_NAV_PRESENTER_SOURCE}"
         "${MOTO_SHARED_UI_FONT}"
         "${MOTO_SHARED_UI_SOURCE}"
+    EMBED_FILES "${MOTO_REPOSITORY_ROOT}/shared/nav_ui/assets/doudou_portrait.bin"
     INCLUDE_DIRS
         "."
         "${MOTO_REPOSITORY_ROOT}/shared"
