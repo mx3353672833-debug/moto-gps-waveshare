@@ -271,12 +271,10 @@ void draw_vehicle_marker(lv_event_t *event) {
         face.p[2] = {area.x1 + px(tail_x), area.y1 + px(tail_y)};
         lv_draw_triangle(layer, &face);
     };
-    facet(kMapInk, 17, 1, 0, 34, 17, 28);
-    facet(kMapInk, 17, 1, 34, 34, 17, 28);
-    facet(kWhite, 17, 2, 1, 32, 17, 25);
-    facet(kWhite, 17, 2, 33, 32, 17, 25);
-    facet(lv_color_hex(0x50BBFF), 17, 7, 6, 27, 17, 21);
-    facet(lv_color_hex(0x1166BA), 17, 7, 28, 27, 17, 21);
+    facet(lv_color_hex(0x194B80), 25, 10, 11, 37, 25, 31);
+    facet(lv_color_hex(0x174479), 25, 10, 39, 37, 25, 31);
+    facet(lv_color_hex(0x519DE5), 25, 9, 12, 35, 25, 26);
+    facet(lv_color_hex(0x2168AC), 25, 9, 38, 35, 25, 26);
 }
 
 void update_page_dots() {
@@ -1807,8 +1805,19 @@ void create_navigation_page() {
     lv_obj_add_event_cb(names, draw_road_names, LV_EVENT_DRAW_MAIN, nullptr);
     ui.nav_marker = lv_obj_create(ui.nav_map);
     lv_obj_remove_style_all(ui.nav_marker);
-    lv_obj_set_size(ui.nav_marker, px(35), px(37));
-    lv_obj_set_pos(ui.nav_marker, px(163), px(272));
+    lv_obj_set_size(ui.nav_marker, px(50), px(50));
+    lv_obj_set_pos(ui.nav_marker, px(180) - px(50) / 2, px(290) - px(50) / 2);
+    lv_obj_set_style_radius(ui.nav_marker, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(ui.nav_marker, lv_color_hex(0xFCFDFF), 0);
+    lv_obj_set_style_bg_grad_color(ui.nav_marker, lv_color_hex(0xE7EFF8), 0);
+    lv_obj_set_style_bg_grad_dir(ui.nav_marker, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_opa(ui.nav_marker, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(ui.nav_marker, px(2), 0);
+    lv_obj_set_style_border_color(ui.nav_marker, lv_color_hex(0xACD1E8), 0);
+    lv_obj_set_style_shadow_width(ui.nav_marker, px(4), 0);
+    lv_obj_set_style_shadow_offset_y(ui.nav_marker, px(2), 0);
+    lv_obj_set_style_shadow_color(ui.nav_marker, lv_color_hex(0x345E84), 0);
+    lv_obj_set_style_shadow_opa(ui.nav_marker, LV_OPA_40, 0);
     lv_obj_clear_flag(ui.nav_marker, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(ui.nav_marker, draw_vehicle_marker,
                         LV_EVENT_DRAW_MAIN_END, nullptr);

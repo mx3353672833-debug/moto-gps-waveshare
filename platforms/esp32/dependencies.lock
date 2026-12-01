@@ -281,7 +281,7 @@ dependencies:
   lvgl/lvgl:
     dependencies: []
     source:
-      path: /Users/tonychen/Documents/work/develop/moto-gps-waveshare-main/third_party/lvgl
+      path: /Users/tonychen/Documents/work/develop/esp32/moto-gps-waveshare/third_party/lvgl
       type: local
     version: '*'
   waveshare/esp32_s3_touch_amoled_1_75c:
