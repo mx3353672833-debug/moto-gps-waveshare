@@ -32,6 +32,8 @@ android {
 
     defaultConfig {
         applicationId = "com.apex.ai"
+        manifestPlaceholders["amapAndroidKey"] = providers.gradleProperty("motoAmapAndroidKey")
+            .orElse(providers.environmentVariable("AMAP_ANDROID_KEY")).getOrElse("")
         minSdk = 26
         targetSdk = 36
         versionCode = 1
@@ -40,7 +42,7 @@ android {
         buildConfigField("String", "BUNDLED_GATEWAY_BASE_URL", "\"$bundledGatewayBaseUrl\"")
 
         ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
         externalNativeBuild {
             cmake {
@@ -155,6 +157,7 @@ androidComponents {
 }
 
 dependencies {
+    implementation("com.amap.api:navi-3dmap-location-search:11.3.100_3dmap11.3.100_loc11.3.000_sea9.8.1")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

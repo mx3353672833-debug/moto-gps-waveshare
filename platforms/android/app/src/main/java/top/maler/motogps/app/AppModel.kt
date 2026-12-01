@@ -555,6 +555,12 @@ class AppModel(private val context: Context) {
 
     fun toggleDeviceConnection() = bluetooth.toggleConnection()
 
+    fun publishSdkNavigation(snapshot: NavCoreSnapshot) {
+        navigation = snapshot
+        bluetooth.sendNavigationSnapshot(snapshot)
+        if (snapshot.hasRouteView) surroundingMap.update(snapshot.routeViewOriginLatitudeDeg, snapshot.routeViewOriginLongitudeDeg)
+    }
+
     fun forgetDevice() {
         bluetooth.disconnect()
         bluetooth.forgetKnownDevice()

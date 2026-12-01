@@ -1,11 +1,13 @@
-#if DEBUG
 #import "AMapDriveProbe.h"
 #import "MotoSnapshotInternal.h"
 #import <AMapFoundationKit/AMapServices.h>
 #import <AMapNaviKit/AMapNaviKit.h>
 #import <AMapNaviKit/AMapNaviManagerConfig.h>
 
-@interface AMapDriveProbe () <AMapNaviDriveManagerDelegate, AMapNaviDriveDataRepresentable>
+@interface AMapDriveProbe () <AMapNaviDriveManagerDelegate, AMapNaviDriveDataRepresentable, AMapNaviCompositeManagerDelegate>
+@property(nonatomic, strong) AMapNaviCompositeManager *planner;
+@property(nonatomic, copy) void (^ended)(void);
+@property(nonatomic) NSUInteger generation;
 @property(nonatomic, copy) void (^report)(NSString *);
 @property(nonatomic, strong) AMapNaviDriveManager *manager;
 @property(nonatomic, copy) void (^publish)(MotoNavCoreSnapshot *);
@@ -20,21 +22,50 @@
 @end
 
 @implementation AMapDriveProbe
-- (void)start:(void (^)(MotoNavCoreSnapshot *))publish failure:(void (^)(NSString *))report {
+- (BOOL)prepare:(void (^)(MotoNavCoreSnapshot *))publish failure:(void (^)(NSString *))report {
     [self stop];
     NSString *key = [NSBundle.mainBundle objectForInfoDictionaryKey:@"MotoAMapKey"];
-    if (key.length != 32) { report(@"请配置本机的高德 iOS Key"); return; }
+    if (key.length != 32) { report(@"请配置本机的高德 iOS Key"); return NO; }
     self.report = report;
     self.publish = publish;
     self.page = @"navigation";
     self.routeID = NSUUID.UUID.UUIDString;
+    self.generation = 1;
     AMapNaviManagerConfig *config = [AMapNaviManagerConfig sharedConfig];
     [config updatePrivacyShow:AMapPrivacyShowStatusDidShow privacyInfo:AMapPrivacyInfoStatusDidContain];
     [config updatePrivacyAgree:AMapPrivacyAgreeStatusDidAgree];
     [AMapServices sharedServices].apiKey = key;
     self.manager = [AMapNaviDriveManager sharedInstance];
-    self.manager.delegate = self;
     [self.manager addDataRepresentative:self];
+    return YES;
+}
+- (void)plan:(void (^)(MotoNavCoreSnapshot *))publish ended:(void (^)(void))ended failure:(void (^)(NSString *))report {
+    if (![self prepare:publish failure:report]) return;
+    self.ended = ended;
+    self.planner = [AMapNaviCompositeManager new];
+    self.planner.delegate = self;
+    AMapNaviCompositeUserConfig *options = [AMapNaviCompositeUserConfig new];
+    [options setMapShowTraffic:YES];
+    [options setMultipleRouteNaviMode:YES];
+    [self.planner presentRoutePlanViewControllerWithOptions:options];
+}
+- (void)compositeManager:(AMapNaviCompositeManager *)manager onCalculateRouteSuccessWithType:(AMapNaviRoutePlanType)type {
+    self.generation++;
+    self.info = nil;
+    self.location = nil;
+    self.lanes = nil;
+    self.cameras = nil;
+    self.facility = nil;
+}
+- (void)compositeManager:(AMapNaviCompositeManager *)manager didBackwardAction:(AMapNaviCompositeVCBackwardActionType)action {
+    if (action == AMapNaviCompositeVCBackwardActionTypeDismiss && self.ended) self.ended();
+}
+- (void)compositeManager:(AMapNaviCompositeManager *)manager didArrivedDestination:(AMapNaviMode)mode {
+    [self emitPosition:YES];
+}
+- (void)start:(void (^)(MotoNavCoreSnapshot *))publish failure:(void (^)(NSString *))report {
+    if (![self prepare:publish failure:report]) return;
+    self.manager.delegate = self;
     AMapNaviPoint *start = [AMapNaviPoint locationWithLatitude:36.659614 longitude:117.119454];
     AMapNaviPoint *end = [AMapNaviPoint locationWithLatitude:36.651436 longitude:116.925138];
     if (![self.manager calculateDriveRouteWithStartPoints:@[start] endPoints:@[end] wayPoints:nil drivingStrategy:AMapNaviDrivingStrategySingleDefault]) {
@@ -110,7 +141,7 @@
     state.networkName = @"online";
     state.displayPageName = self.page;
     state.routeID = self.routeID;
-    state.routeGeneration = 1;
+    state.routeGeneration = self.generation;
     state.hasDestination = state.hasUsableFix = YES;
     state.routeViewOriginLatitudeDeg = fix.coordinate.latitude;
     state.routeViewOriginLongitudeDeg = fix.coordinate.longitude;
@@ -262,6 +293,9 @@
 }
 - (void)stop {
     if (!self.manager) return;
+    self.planner.delegate = nil;
+    self.planner = nil;
+    self.ended = nil;
     self.manager.delegate = nil;
     [self.manager removeDataRepresentative:self];
     [self.manager stopNavi];
@@ -277,4 +311,3 @@
     [AMapNaviDriveManager destroyInstance];
 }
 @end
-#endif

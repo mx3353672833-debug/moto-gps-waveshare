@@ -4,6 +4,7 @@
 NS_ASSUME_NONNULL_BEGIN
 @interface AMapDriveProbe : NSObject
 @property(nonatomic, copy) NSString *page;
+- (void)plan:(void (^)(MotoNavCoreSnapshot *snapshot))publish ended:(void (^)(void))ended failure:(void (^)(NSString *message))failure;
 - (void)start:(void (^)(MotoNavCoreSnapshot *snapshot))publish failure:(void (^)(NSString *message))failure;
 - (void)stop;
 @end

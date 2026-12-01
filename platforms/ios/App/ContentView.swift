@@ -15,6 +15,7 @@ struct ContentView: View {
     @State private var showsDeviceDetails = false
     @State private var showsMapDownloads = false
     @State private var showsDataUse = false
+    @State private var showsPlannerConsent = false
     @State private var showsGatewaySettings = false
 
     var body: some View {
@@ -80,56 +81,36 @@ struct ContentView: View {
 
     private var homeScreen: some View {
         List {
-            if !model.isGatewayConfigured {
-                Section {
-                    Button { showsGatewaySettings = true } label: {
-                        Label("设置导航网关", systemImage: "network")
-                    }
-                    .accessibilityIdentifier("gateway-setup-button")
-                } footer: {
-                    Text("填写你部署的网关地址后，就可以搜索地点和规划路线。")
+            Section {
+                Button { showsPlannerConsent = true } label: {
+                    Label("搜索目的地 · 驾车导航", systemImage: "location.magnifyingglass")
                 }
+                .alert("使用高德导航？", isPresented: $showsPlannerConsent) {
+                    Button("同意并继续") { model.openDrivingPlanner() }
+                    Button("取消", role: .cancel) {}
+                } message: {
+                    Text("高德 SDK 将处理位置、搜索词、起终点和设备信息，用于地图、搜索与实时导航。可在隐私与数据中查看高德隐私政策。")
+                }
+                if let error = model.navigationFailure { Text(error) }
             }
-            Section { searchField }
-            if !model.destinationQuery.isEmpty {
-                searchResultsSection
-            } else {
-                if model.recentPlaces.isEmpty {
-                    Section {
-                        ContentUnavailableView {
-                            Label {
-                                Text("选择目的地")
-                                    .lineLimit(nil)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            } icon: { Image(systemName: "map") }
-                        } description: {
-                            Text("搜索地点或地址，选好路线就出发。")
-                        }
-                        .padding(.vertical, 12)
-                    }
-                    .listRowBackground(Color.clear)
-                } else {
-                    recentPlacesSection
+            Section {
+                deviceSummaryButton
+                mapDownloadsButton
+                demoButton
+            } footer: {
+                Text("连接圆屏后，导航指引会自动同步。")
+            }
+            Section {
+                Button { showsGatewaySettings = true } label: {
+                    Label("网关设置", systemImage: "network")
+                        .foregroundStyle(Color.primary)
                 }
-                Section {
-                    deviceSummaryButton
-                    mapDownloadsButton
-                    demoButton
-                } footer: {
-                    Text("连接圆屏后，导航指引会自动同步。")
+                .accessibilityIdentifier("gateway-settings-button")
+                Button { showsDataUse = true } label: {
+                    Label("隐私与数据", systemImage: "hand.raised")
+                        .foregroundStyle(Color.primary)
                 }
-                Section {
-                    Button { showsGatewaySettings = true } label: {
-                        Label("网关设置", systemImage: "network")
-                            .foregroundStyle(Color.primary)
-                    }
-                    .accessibilityIdentifier("gateway-settings-button")
-                    Button { showsDataUse = true } label: {
-                        Label("隐私与数据", systemImage: "hand.raised")
-                            .foregroundStyle(Color.primary)
-                    }
-                    .accessibilityIdentifier("privacy-data-button")
-                }
+                .accessibilityIdentifier("privacy-data-button")
             }
         }
         .listStyle(.insetGrouped)

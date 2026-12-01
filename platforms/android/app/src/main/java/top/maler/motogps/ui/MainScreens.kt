@@ -61,6 +61,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
+import com.amap.api.navi.AmapNaviType
+import top.maler.motogps.nav.AmapPlanner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -97,6 +101,17 @@ class ScreenActions(
 @Composable
 fun HomeScreen(model: AppModel, actions: ScreenActions, searchFocus: FocusRequester) {
     val focusManager = LocalFocusManager.current
+    val context = LocalContext.current
+    var selectedMode by remember { mutableStateOf<AmapNaviType?>(null) }
+    selectedMode?.let { mode ->
+        androidx.compose.material3.AlertDialog(onDismissRequest = { selectedMode = null }, title = { Text("使用高德导航？") },
+            text = { Text("高德 SDK 将使用位置、起终点、搜索词和设备信息。可在隐私与数据中查看高德隐私政策。") },
+            confirmButton = { TextButton(onClick = {
+                selectedMode = null
+                val notify = { message: String -> android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show() }
+                runCatching { AmapPlanner(context, model::publishSdkNavigation, notify).open(mode) }.onFailure { notify("高德导航启动失败：${it.localizedMessage}") }
+            }) { Text("同意并继续") } }, dismissButton = { TextButton(onClick = { selectedMode = null }) { Text("取消") } })
+    }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -116,114 +131,36 @@ fun HomeScreen(model: AppModel, actions: ScreenActions, searchFocus: FocusReques
             Modifier.fillMaxSize().imePadding(),
             contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp),
         ) {
-            if (!model.isGatewayConfigured) {
-                section("gateway-setup", footer = "填写你部署的网关地址后，就可以搜索地点和规划路线。") {
-                    ActionRow("设置导航网关", Icons.Outlined.Language, onClick = actions.openGateway)
+            section("destination", header = "搜索目的地") {
+                for ((name, mode) in listOf("驾车" to AmapNaviType.DRIVER, "骑行" to AmapNaviType.RIDE, "步行" to AmapNaviType.WALK)) {
+                    ActionRow(name, Icons.Outlined.Map, onClick = { selectedMode = mode })
                 }
             }
-            item(key = "search") {
-                SearchField(
-                    query = model.destinationQuery,
-                    onQueryChange = model::updateDestinationQuery,
-                    onSearch = {
-                        model.submitDestinationSearch()
+            section("tools", footer = "连接圆屏后，导航指引会自动同步。") {
+                DeviceSummaryRow(model, actions.openDevice)
+                SectionDivider()
+                ActionRow(
+                    "地图与离线下载",
+                    Icons.Outlined.Map,
+                    subtitle = "自动加载周边，也能提前保存城市和沿途地图",
+                    onClick = actions.openMaps,
+                )
+                SectionDivider()
+                ActionRow(
+                    "演示导航",
+                    Icons.Outlined.PlayCircle,
+                    subtitle = "先体验一次导航流程",
+                    showChevron = false,
+                    onClick = {
                         focusManager.clearFocus()
+                        model.startDemoNavigation()
                     },
-                    onClear = {
-                        model.clearDestination()
-                        searchFocus.requestFocus()
-                    },
-                    focusRequester = searchFocus,
                 )
             }
-            if (model.destinationQuery.isNotEmpty()) {
-                section(
-                    "results",
-                    header = "搜索结果",
-                    footer = model.searchScopeText,
-                ) {
-                    when {
-                        model.isSearchingPlaces -> Row(
-                            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                            Text("正在搜索…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-
-                        model.placeResults.isNotEmpty() -> model.placeResults.forEachIndexed { index, place ->
-                            if (index > 0) SectionDivider()
-                            PlaceRow(place, recent = false, modifier = Modifier.testTag("place-result-$index")) {
-                                focusManager.clearFocus()
-                                model.selectPlace(place)
-                            }
-                        }
-
-                        else -> EmptyState(
-                            Icons.Default.Search,
-                            if (model.placeSearchFailure == null) "输入地点名称" else "暂无结果",
-                            model.placeSearchFailure ?: "至少输入两个字，例如“奥体中心”。",
-                        ) {
-                            if (model.placeSearchFailure != null) {
-                                TextButton(onClick = model::submitDestinationSearch) { Text("重新搜索") }
-                            }
-                        }
-                    }
-                }
-                if (model.searchLocationStatus == SearchLocationStatus.PERMISSION_DENIED) {
-                    item(key = "location-permission") {
-                        TextButton(onClick = actions.requestLocation, modifier = Modifier.padding(horizontal = 20.dp)) {
-                            Text("开启定位，按当前位置排序")
-                        }
-                    }
-                }
-            } else {
-                if (model.recentPlaces.isEmpty()) {
-                    item(key = "empty") {
-                        EmptyState(Icons.Outlined.Map, "选择目的地", "搜索地点或地址，选好路线就出发。")
-                    }
-                } else {
-                    section(
-                        "recent",
-                        header = "最近搜索",
-                        headerAction = { TextButton(onClick = model::clearRecentPlaces) { Text("清空") } },
-                    ) {
-                        model.recentPlaces.forEachIndexed { index, place ->
-                            if (index > 0) SectionDivider()
-                            PlaceRow(place, recent = true, modifier = Modifier.testTag("recent-place-$index")) {
-                                focusManager.clearFocus()
-                                model.selectPlace(place)
-                            }
-                        }
-                    }
-                }
-                section("tools", footer = "连接圆屏后，导航指引会自动同步。") {
-                    DeviceSummaryRow(model, actions.openDevice)
-                    SectionDivider()
-                    ActionRow(
-                        "地图与离线下载",
-                        Icons.Outlined.Map,
-                        subtitle = "自动加载周边，也能提前保存城市和沿途地图",
-                        onClick = actions.openMaps,
-                    )
-                    SectionDivider()
-                    ActionRow(
-                        "演示导航",
-                        Icons.Outlined.PlayCircle,
-                        subtitle = "先体验一次导航流程",
-                        showChevron = false,
-                        onClick = {
-                            focusManager.clearFocus()
-                            model.startDemoNavigation()
-                        },
-                    )
-                }
-                section("settings") {
-                    ActionRow("网关设置", Icons.Outlined.Language, onClick = actions.openGateway)
-                    SectionDivider()
-                    ActionRow("隐私与数据", Icons.Outlined.PrivacyTip, onClick = actions.openDataUse)
-                }
+            section("settings") {
+                ActionRow("网关设置", Icons.Outlined.Language, onClick = actions.openGateway)
+                SectionDivider()
+                ActionRow("隐私与数据", Icons.Outlined.PrivacyTip, onClick = actions.openDataUse)
             }
         }
     }

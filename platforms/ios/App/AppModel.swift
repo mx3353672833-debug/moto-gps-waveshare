@@ -37,6 +37,30 @@ final class AppModel: ObservableObject {
     @Published private(set) var mapGatewayBaseURL: URL
     @Published private(set) var isUpdatingGateway = false
     private var runtime: SharedNavigationRuntime?
+    private var sdkPlanner: AMapDriveProbe?
+
+    func openDrivingPlanner() {
+        guard sdkPlanner == nil, !isNavigationActive else { return }
+        let planner = AMapDriveProbe()
+        sdkPlanner = planner
+        surroundingMap.reset()
+        bluetooth.connect()
+        planner.plan({ [weak self, weak planner] snapshot in
+            DispatchQueue.main.async {
+                guard let self, let planner, self.sdkPlanner === planner else { return }
+                self.receiveNavigation(snapshot)
+            }
+        }, ended: { [weak self] in
+            DispatchQueue.main.async {
+                self?.sdkPlanner?.stop()
+                self?.sdkPlanner = nil
+                self?.receiveNavigation(MotoNavCoreBridge().snapshot)
+            }
+        }, failure: { [weak self] reason in
+            self?.sdkPlanner = nil
+            self?.navigationFailure = reason
+        })
+    }
     #if DEBUG
     @Published var showSDKConsent = false
     private var sdkDemo: AMapDriveProbe?
