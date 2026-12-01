@@ -1150,7 +1150,7 @@ final class ESP32BLECentral: NSObject {
             hints[1] |= 32
             if count > 3 { hints[3] |= 72 }
             hints[min(2,count - 1)] |= 16
-            input.roadHints = Data([4,0,0] + hints)
+            input.roadHints = Data([0x84,0,0] + hints + [1,60])
             input.guidanceLanes = Data([1,18,4])
             input.trafficName = "congested"
         }

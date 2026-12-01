@@ -95,7 +95,7 @@ moto::ble::NavigationSnapshot SnapshotFromInput(
   snapshot.display_page = DisplayPageFromName(input.displayPageName);
   snapshot.maneuver = ManeuverFromName(input.maneuverName);
   snapshot.traffic = TrafficFromName(input.trafficName);
-  if (input.roadHints.length >= 3 && input.roadHints.length <= 27) {
+  if (input.roadHints.length >= 3 && input.roadHints.length <= 29) {
     const auto *bytes = static_cast<const uint8_t *>(input.roadHints.bytes);
     snapshot.road_hints.assign(bytes, bytes + input.roadHints.length);
     snapshot.flags |= moto::ble::NavigationHasRoadHints;

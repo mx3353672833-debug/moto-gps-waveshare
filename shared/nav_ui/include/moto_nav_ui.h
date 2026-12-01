@@ -121,6 +121,8 @@ typedef struct {
     uint32_t remaining_time_s;
     uint8_t guidance_lane_count;
     uint8_t route_hints[MOTO_UI_ROUTE_POINT_CAPACITY];
+    uint8_t nearby_camera_index;
+    uint8_t camera_limit_kph;
     uint8_t facility_type;
     uint16_t facility_distance_m;
     uint8_t guidance_lanes[8];

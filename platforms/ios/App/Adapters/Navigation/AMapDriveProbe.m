@@ -44,6 +44,11 @@
 - (void)driveManager:(AMapNaviDriveManager *)manager onCalculateRouteSuccessWithType:(AMapNaviRoutePlanType)type {
     if (manager != self.manager || !self.report) return;
     BOOL started = [manager startEmulatorNavi];
+    NSUInteger withLimit = 0;
+    for (AMapNaviCameraInfo *camera in manager.naviRoute.routeCameras) {
+        if (camera.cameraSpeed > 0 && camera.cameraSpeed <= 255) ++withLimit;
+    }
+    NSLog(@"[MotoDemo] route cameras=%lu withNumericLimit=%lu", (unsigned long)manager.naviRoute.routeCameras.count, (unsigned long)withLimit);
     self.simulatorRunning = started;
     NSLog(@"[MotoDemo] SDK route calculated: %ld m, emulator started=%d", (long)manager.naviRoute.routeLength, started);
     if (!started) self.report(@"高德模拟导航启动失败");
@@ -175,7 +180,8 @@
             for (; point < coords.count && points.count < 24; ++point) append(coords[point]);
         }
     }
-    void (^mark)(AMapNaviPoint *,uint8_t) = ^(AMapNaviPoint *coordinate,uint8_t flag) {
+    NSMapTable *speedByPoint = [NSMapTable strongToStrongObjectsMapTable];
+    void (^mark)(AMapNaviPoint *,uint8_t,NSInteger) = ^(AMapNaviPoint *coordinate,uint8_t flag,NSInteger speed) {
         if (!coordinate) return;
         double minimum = 20 * 20;
         double fraction = 0;
@@ -212,16 +218,30 @@
         }
         uint8_t *slot = (uint8_t *)hints.mutableBytes + 3 + nearest;
         if (flag == 16) *slot |= flag;
-        else *slot = (*slot & 23) | flag;
+        else {
+            NSNumber *existingLimit = [speedByPoint objectForKey:points[nearest]];
+            if ((speed <= 0 || speed > 255) && existingLimit.unsignedCharValue > 0) return;
+            *slot = (*slot & 23) | flag;
+            [speedByPoint setObject:@(speed > 0 && speed <= 255 ? speed : 0) forKey:points[nearest]];
+        }
     };
-    for (AMapNaviPoint *signal in route.routeTrafficLights) mark(signal,16);
+    for (AMapNaviPoint *signal in route.routeTrafficLights) mark(signal,16,0);
     void (^markCamera)(AMapNaviCameraInfo *) = ^(AMapNaviCameraInfo *camera) {
         NSUInteger kind = camera.cameraType <= 11 ? (NSUInteger)camera.cameraType + 2 : 1;
-        mark(camera.coordinate, ((kind & 1) << 3) | ((kind >> 1) << 5));
+        mark(camera.coordinate, ((kind & 1) << 3) | ((kind >> 1) << 5),camera.cameraSpeed);
     };
     for (AMapNaviCameraInfo *camera in route.routeCameras) markCamera(camera);
     for (AMapNaviCameraInfo *camera in self.cameras) markCamera(camera);
     state.routeViewPoints = points;
+    for (NSUInteger index = 1; index < points.count; ++index) {
+        NSNumber *speed = [speedByPoint objectForKey:points[index]];
+        if (speed.unsignedCharValue) {
+            ((uint8_t *)hints.mutableBytes)[0] |= 0x80;
+            uint8_t detail[] = {(uint8_t)index,speed.unsignedCharValue};
+            [hints appendBytes:detail length:sizeof(detail)];
+            break;
+        }
+    }
     if (!arrived && points.count >= 2) state.roadHints = hints;
     state.hasRouteView = points.count >= 2;
     self.publish(state);

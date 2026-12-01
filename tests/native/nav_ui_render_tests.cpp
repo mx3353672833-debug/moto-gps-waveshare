@@ -514,7 +514,7 @@ int main(int argc, char **argv) {
   if(buffer_rows < 1 || buffer_rows > kHeight) return EXIT_FAILURE;
   if(extra_pool_bytes < 0) return EXIT_FAILURE;
   init_display(buffer_rows, extra_pool_bytes);
-  if ((argc == 5 || argc == 6) && std::string(argv[3]) == "road-frame") {
+  if ((argc == 5 || argc == 6) && (std::string(argv[3]) == "road-frame" || std::string(argv[3]) == "camera-frame")) {
     moto_nav_ui_create();
     moto_nav_ui_set_reduce_motion(1);
     moto_nav_ui_set_phone_connection(MOTO_UI_PHONE_ONLINE);
@@ -529,6 +529,12 @@ int main(int argc, char **argv) {
     state.road_point_count = 14;
     state.road_polyline_count = 3;
     state.approach_percent = argc == 6 ? std::clamp(std::atoi(argv[5]),0,100) : 0;
+    if (std::string(argv[3]) == "camera-frame") {
+      state.has_maneuver_distance = 1;
+      state.route_hints[3] = 32;
+      state.nearby_camera_index = 3;
+      state.camera_limit_kph = 60;
+    }
     state.road_polylines[0] = {0,6,1,"广通路","126",""};
     state.road_polylines[1] = {6,4,2,"新泺大街","24","2"};
     state.road_polylines[2] = {10,4,3,"崇华路","00",""};

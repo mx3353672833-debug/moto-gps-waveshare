@@ -323,7 +323,16 @@ Error validate(const NavigationSnapshot& value) {
   }
   if (((value.flags & NavigationHasLanes) != 0) != !value.lanes.empty() || value.lanes.size() > 8) return Error::OutOfRange;
   if (((value.flags & NavigationHasRoadHints) != 0) != !value.road_hints.empty()) return Error::OutOfRange;
-  if (!value.road_hints.empty() && (value.road_hints.size() < 3 || value.road_hints.size() > 27 || value.road_hints[0] > 4)) return Error::OutOfRange;
+  if (!value.road_hints.empty()) {
+    const auto& hints = value.road_hints;
+    const bool has_limit = (hints[0] & 0x80) != 0;
+    const unsigned header = has_limit ? 5 : 3;
+    if ((hints[0] & 127) > 4 || hints.size() < header || hints.size() > header + 24) return Error::OutOfRange;
+    if (has_limit) {
+      const auto index = hints[hints.size()-2];
+      if (!index || index >= hints.size()-header || !hints.back() || !(hints[3+index] & 0xe8)) return Error::OutOfRange;
+    }
+  }
   for (auto lane : value.lanes) {
     if ((lane & 0xc0U) == 0x80U) continue;
     const unsigned background = lane & 7U, selected = lane >> 3U;
@@ -729,7 +738,7 @@ MessageResult decode_navigation_snapshot(ByteView payload) {
     value.instruction = reader.string_u8(kMaxInstructionBytes);
     if (value.flags & NavigationHasRoadHints) {
       const unsigned count = reader.u8();
-      if (count < 3 || count > 27 || count > reader.remaining()) return {{}, Error::OutOfRange, reader.offset()};
+      if (count < 3 || count > 29 || count > reader.remaining()) return {{}, Error::OutOfRange, reader.offset()};
       for (unsigned index = 0; index < count; ++index) value.road_hints.push_back(reader.u8());
     }
     if ((value.flags & NavigationHasLanes) && reader.remaining() <= 8) {

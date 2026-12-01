@@ -369,10 +369,25 @@ void NavPresenter::update(const NavSnapshot& snapshot) {
   project_route_view(snapshot, transform, ui_state_);
   if (snapshot.state == NavState::Navigating && snapshot.road_hints.size() >= 3) {
     const auto& hints = snapshot.road_hints;
-    ui_state_.facility_type = hints[0];
+    const bool has_limit = (hints[0] & 0x80) != 0;
+    ui_state_.facility_type = hints[0] & 127;
     ui_state_.facility_distance_m = hints[1] | (hints[2] << 8);
-    if (hints.size() == 3U + ui_state_.route_point_count) {
-      std::copy(hints.begin() + 3, hints.end(), ui_state_.route_hints);
+    if (hints.size() == (has_limit ? 5U : 3U) + ui_state_.route_point_count) {
+      std::copy_n(hints.begin() + 3, ui_state_.route_point_count, ui_state_.route_hints);
+      double meters = 0;
+      for (unsigned index = 1; index < ui_state_.route_point_count; ++index) {
+        const auto& prev = snapshot.route_view_points[index-1];
+        const auto& point = snapshot.route_view_points[index];
+        meters += 111200 * std::hypot(point.latitude_deg-prev.latitude_deg,(point.longitude_deg-prev.longitude_deg)*std::cos(radians(prev.latitude_deg)));
+        if (meters > 200) break;
+        if (!(ui_state_.route_hints[index] & 0xe8)) continue;
+        if (!ui_state_.nearby_camera_index) ui_state_.nearby_camera_index = index;
+        if (has_limit && hints[hints.size()-2] == index) {
+          ui_state_.nearby_camera_index = index;
+          ui_state_.camera_limit_kph = hints.back();
+          break;
+        }
+      }
     }
   }
   project_road_context(snapshot, transform, ui_state_);

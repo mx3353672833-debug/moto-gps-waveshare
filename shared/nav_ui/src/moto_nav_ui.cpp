@@ -1,4 +1,5 @@
 #include "moto_nav_ui.h"
+#include "../assets/camera_glyphs.hpp"
 
 #include <algorithm>
 #include <array>
@@ -156,6 +157,8 @@ struct Ui {
     lv_obj_t *nav_speed_badge = nullptr;
     lv_obj_t *facility_label = nullptr;
     std::array<uint8_t, MOTO_UI_ROUTE_POINT_CAPACITY> route_hints{};
+    uint8_t nearby_camera_index = 0;
+    uint8_t camera_limit_kph = 0;
     lv_obj_t *nav_speed_value = nullptr;
     lv_obj_t *nav_progress = nullptr;
 
@@ -667,6 +670,40 @@ void draw_lanes(lv_layer_t *layer, const lv_draw_line_dsc_t &surface, float star
 
 void draw_disc(lv_layer_t *layer, int x, int y, int diameter, lv_color_t color, lv_opa_t opacity);
 
+unsigned glyph_for_camera(unsigned kind) {
+    using namespace camera_art;
+    constexpr Glyph glyphs[] = {Monitor,Monitor,Speed,Monitor,Signal,Capture,Bus,Emergency,Bicycle,Monitor,Start,End,Mobile,Toll,Monitor,Monitor};
+    return glyphs[kind];
+}
+
+void draw_camera_badge(lv_layer_t *layer, int x, int y, int diameter) {
+    draw_disc(layer,x,y,diameter,lv_color_hex(0x513a32),LV_OPA_COVER);
+    draw_disc(layer,x,y,diameter-2,lv_color_hex(0xd45235),LV_OPA_COVER);
+    draw_disc(layer,x,y,diameter-7,lv_color_hex(0xfffdfa),LV_OPA_COVER);
+}
+
+void draw_camera_glyph(lv_layer_t *layer, int x, int y, unsigned glyph) {
+    static const auto images = [] {
+        std::array<lv_image_dsc_t, std::size(camera_art::alpha)> result{};
+        for(unsigned index = 0; index < result.size(); ++index) {
+            auto& image = result[index];
+            image.header.magic = LV_IMAGE_HEADER_MAGIC;
+            image.header.cf = LV_COLOR_FORMAT_A8;
+            image.header.w = image.header.h = image.header.stride = camera_art::size;
+            image.data_size = sizeof(camera_art::alpha[index]);
+            image.data = camera_art::alpha[index];
+        }
+        return result;
+    }();
+    lv_draw_image_dsc_t icon;
+    lv_draw_image_dsc_init(&icon);
+    icon.src = &images[glyph];
+    icon.recolor = lv_color_hex(0x192329);
+    icon.recolor_opa = LV_OPA_COVER;
+    lv_area_t box{x-12,y-12,x+11,y+11};
+    lv_draw_image(layer,&icon,&box);
+}
+
 void draw_map_polyline(lv_event_t *event) {
     lv_obj_t *object = lv_event_get_target_obj(event);
     const auto code = lv_event_get_code(event);
@@ -725,20 +762,38 @@ void draw_map_polyline(lv_event_t *event) {
             const auto hint = ui.route_hints[index];
             const unsigned camera = ((hint >> 3) & 1U) | ((hint >> 5) << 1);
             if(camera) {
-                static constexpr const char *symbols[] = {"", "拍", "速", "监", "灯", "违", "公", "应", "非", "拍", "起", "终", "流", "ETC", "拍", "拍"};
-                const bool speed = camera == 2 || (camera >= 10 && camera <= 12);
-                lv_draw_rect_dsc_t badge;
-                lv_draw_rect_dsc_init(&badge);
-                badge.bg_color = speed ? lv_color_hex(0xa02d24) : camera == 5 ? lv_color_hex(0x784100) : kMapInk;
-                badge.radius = speed ? LV_RADIUS_CIRCLE : px(3);
-                badge.border_width = px(1); badge.border_color = kWhite;
-                lv_area_t box{x-px(camera == 13 ? 26 : 18),y-px(24),x+px(4),y-px(2)};
-                lv_draw_rect(layer,&badge,&box);
-                lv_draw_label_dsc_t text;
-                lv_draw_label_dsc_init(&text);
-                text.text = symbols[camera]; text.font = &moto_font_nav_16; text.color = kWhite; text.align = LV_TEXT_ALIGN_CENTER;
-                box.y1 += (lv_area_get_height(&box) - text.font->line_height) / 2;
-                lv_draw_label(layer,&text,&box);
+                const bool near = index == ui.nearby_camera_index;
+                const int side = x < MOTO_UI_CANVAS_WIDTH / 2 ? 1 : -1;
+                const int center_y = near ? y - px(19) : y;
+                const int center_x = near ? x + side * px(32) : x;
+                if(near) {
+                    lv_draw_line_dsc_t leader;
+                    lv_draw_line_dsc_init(&leader);
+                    leader.color = lv_color_hex(0x784a3c);
+                    leader.width = 2;
+                    leader.p1 = {x,y}; leader.p2 = {center_x,center_y};
+                    lv_draw_line(layer,&leader);
+                    draw_disc(layer,x,y,px(6),kWhite,LV_OPA_COVER);
+                    draw_disc(layer,x,y,px(4),lv_color_hex(0xdd5033),LV_OPA_COVER);
+                }
+                const bool has_limit = near && ui.camera_limit_kph;
+                const int glyph_x = center_x + (has_limit ? px(13) : 0);
+                draw_camera_badge(layer,glyph_x,center_y,near ? 38 : 31);
+                const unsigned glyph = camera == 2 && has_limit ? camera_art::Monitor : glyph_for_camera(camera);
+                draw_camera_glyph(layer,glyph_x,center_y,glyph);
+                if(has_limit) {
+                    const int limit_x = center_x - px(13);
+                    draw_camera_badge(layer,limit_x,center_y,42);
+                    char digits[4];
+                    std::snprintf(digits,sizeof(digits),"%u",unsigned(ui.camera_limit_kph));
+                    lv_draw_label_dsc_t text;
+                    lv_draw_label_dsc_init(&text);
+                    text.text = digits; text.text_local = 1;
+                    text.font = ui.camera_limit_kph >= 100 ? &lv_font_montserrat_16 : &lv_font_montserrat_20;
+                    text.align = LV_TEXT_ALIGN_CENTER; text.color = kMapInk;
+                    lv_area_t box{limit_x-19,center_y-text.font->line_height/2,limit_x+19,center_y+20};
+                    lv_draw_label(layer,&text,&box);
+                }
             }
             if(hint & 16) {
                 lv_draw_rect_dsc_t badge;
@@ -1709,7 +1764,9 @@ void update_navigation(const moto_ui_state_t *state) {
     set_navigation_guidance_visible(has_guidance);
     refresh_lifecycle();
     const unsigned count = has_guidance && state->mode == MOTO_UI_NAVIGATING ? std::min<unsigned>(state->guidance_lane_count, ui.lane_bytes.size()) : 0;
-    if(std::memcmp(ui.route_hints.data(),state->route_hints,ui.route_hints.size())) {
+    if(ui.nearby_camera_index != state->nearby_camera_index || ui.camera_limit_kph != state->camera_limit_kph || std::memcmp(ui.route_hints.data(),state->route_hints,ui.route_hints.size())) {
+        ui.nearby_camera_index = state->nearby_camera_index;
+        ui.camera_limit_kph = state->camera_limit_kph;
         std::copy_n(state->route_hints,ui.route_hints.size(),ui.route_hints.begin());
         lv_obj_invalidate(ui.nav_route);
     }
