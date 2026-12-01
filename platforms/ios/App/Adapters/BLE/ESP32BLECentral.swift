@@ -1124,6 +1124,7 @@ final class ESP32BLECentral: NSObject {
         input.maneuverID = state.maneuverID
         input.maneuverName = state.maneuverTypeName
         input.distanceToManeuverM = clampedUInt32(state.distanceToManeuverM)
+        input.hasNextManeuver = state.hasNextManeuver
         input.remainingDistanceM = clampedUInt32(state.remainingDistanceM)
         input.remainingDurationS = state.remainingDurationS
         input.routeProgressM = clampedUInt32(state.routeProgressM)
@@ -1146,7 +1147,8 @@ final class ESP32BLECentral: NSObject {
         if previewRoadEvents, state.stateName == "navigating", state.routeViewPoints.count >= 2 {
             let count = min(24, state.routeViewPoints.count)
             var hints = [UInt8](repeating: 3, count: count)
-            hints[1] |= 8
+            hints[1] |= 32
+            if count > 3 { hints[3] |= 72 }
             hints[min(2,count - 1)] |= 16
             input.roadHints = Data([4,0,0] + hints)
             input.guidanceLanes = Data([1,18,4])

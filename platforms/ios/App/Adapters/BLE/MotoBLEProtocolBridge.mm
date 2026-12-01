@@ -118,8 +118,7 @@ moto::ble::NavigationSnapshot SnapshotFromInput(
     snapshot.flags |= moto::ble::NavigationTrafficRequestInFlight;
   }
   if (input.hasRouteView) snapshot.flags |= moto::ble::NavigationHasRouteView;
-  if (input.maneuverName.length > 0 &&
-      ![input.maneuverName isEqualToString:@"unknown"]) {
+  if (input.hasNextManeuver) {
     snapshot.flags |= moto::ble::NavigationHasNextManeuver;
   }
   snapshot.route_token = input.routeToken;

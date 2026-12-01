@@ -723,14 +723,22 @@ void draw_map_polyline(lv_event_t *event) {
             const int x = object_area.x1 + polyline->points[index].x;
             const int y = object_area.y1 + polyline->points[index].y;
             const auto hint = ui.route_hints[index];
-            if(hint & 8) {
+            const unsigned camera = ((hint >> 3) & 1U) | ((hint >> 5) << 1);
+            if(camera) {
+                static constexpr const char *symbols[] = {"", "拍", "速", "监", "灯", "违", "公", "应", "非", "拍", "起", "终", "流", "ETC", "拍", "拍"};
+                const bool speed = camera == 2 || (camera >= 10 && camera <= 12);
                 lv_draw_rect_dsc_t badge;
                 lv_draw_rect_dsc_init(&badge);
-                badge.bg_color = kMapInk; badge.radius = px(3); badge.border_width = 1; badge.border_color = kWhite;
-                lv_area_t box{x-px(12),y-px(15),x+px(4),y-px(3)};
+                badge.bg_color = speed ? lv_color_hex(0xa02d24) : camera == 5 ? lv_color_hex(0x784100) : kMapInk;
+                badge.radius = speed ? LV_RADIUS_CIRCLE : px(3);
+                badge.border_width = px(1); badge.border_color = kWhite;
+                lv_area_t box{x-px(camera == 13 ? 26 : 18),y-px(24),x+px(4),y-px(2)};
                 lv_draw_rect(layer,&badge,&box);
-                draw_disc(layer,x-px(4),y-px(9),px(7),kWhite,LV_OPA_COVER);
-                draw_disc(layer,x-px(4),y-px(9),px(3),kMapInk,LV_OPA_COVER);
+                lv_draw_label_dsc_t text;
+                lv_draw_label_dsc_init(&text);
+                text.text = symbols[camera]; text.font = &moto_font_nav_16; text.color = kWhite; text.align = LV_TEXT_ALIGN_CENTER;
+                box.y1 += (lv_area_get_height(&box) - text.font->line_height) / 2;
+                lv_draw_label(layer,&text,&box);
             }
             if(hint & 16) {
                 lv_draw_rect_dsc_t badge;
@@ -1744,6 +1752,10 @@ void update_navigation(const moto_ui_state_t *state) {
                       static_cast<unsigned>(state->distance_to_maneuver_m));
     }
     if(state->mode == MOTO_UI_ARRIVED) std::snprintf(value, sizeof(value), "0");
+    else if(!state->has_maneuver_distance) {
+        std::snprintf(value, sizeof(value), "--");
+        unit = "";
+    }
     lv_label_set_text(ui.nav_distance, value);
     lv_label_set_text(ui.nav_unit, unit);
     // This number is never the total trip distance. Its physical attachment to
@@ -1883,6 +1895,18 @@ void draw_guidance_lanes(lv_event_t *event) {
     for(unsigned index = 0; index < ui.lane_count; ++index) {
         const unsigned lane = ui.lane_bytes[index];
         const int center = area.x1 + px(30 * static_cast<int>(index) + 15), middle = area.y1 + px(16);
+        if(lane & 128) {
+            static constexpr const char *directions[] = {"直", "左", "直左", "右", "直右", "掉头", "左右", "三向", "右掉", "直掉", "直掉", "左掉", "右掉", "直", "左掉", "?", "左掉", "右掉", "多向", "多向", "多向", "公交", "?", "可变"};
+            const unsigned code = lane & 31;
+            lv_draw_label_dsc_t text;
+            lv_draw_label_dsc_init(&text);
+            text.text = code < 24 ? directions[code] : "?";
+            text.font = &moto_font_nav_16; text.align = LV_TEXT_ALIGN_CENTER;
+            text.color = lane & 32 ? lv_color_white() : lv_color_hex(0x909da6);
+            lv_area_t slot{center-px(15),middle-text.font->line_height/2,center+px(15),area.y2};
+            lv_draw_label(lv_event_get_layer(event),&text,&slot);
+            continue;
+        }
         for(unsigned direction : {1U, 2U, 4U}) {
             if(!(lane & direction)) continue;
             pen.color = (lane >> 3) & direction ? lv_color_white() : lv_color_hex(0x909da6);

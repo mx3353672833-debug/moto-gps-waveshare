@@ -23,6 +23,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) uint32_t routeGeneration;
 @property(nonatomic) uint32_t maneuverID;
 @property(nonatomic) uint32_t distanceToManeuverM;
+@property(nonatomic) BOOL hasNextManeuver;
 @property(nonatomic) uint32_t remainingDistanceM;
 @property(nonatomic) uint32_t remainingDurationS;
 @property(nonatomic) uint32_t routeProgressM;

@@ -13,6 +13,8 @@
 @property(nonatomic, strong) AMapNaviLocation *location;
 @property(nonatomic, copy) NSString *routeID;
 @property(nonatomic, copy) NSData *lanes;
+@property(nonatomic) BOOL simulatorRunning;
+@property(nonatomic) NSTimeInterval distanceLogTime;
 @property(nonatomic, copy) NSArray<AMapNaviCameraInfo *> *cameras;
 @property(nonatomic, strong) AMapNaviServiceAreaInfo *facility;
 @end
@@ -42,6 +44,7 @@
 - (void)driveManager:(AMapNaviDriveManager *)manager onCalculateRouteSuccessWithType:(AMapNaviRoutePlanType)type {
     if (manager != self.manager || !self.report) return;
     BOOL started = [manager startEmulatorNavi];
+    self.simulatorRunning = started;
     NSLog(@"[MotoDemo] SDK route calculated: %ld m, emulator started=%d", (long)manager.naviRoute.routeLength, started);
     if (!started) self.report(@"高德模拟导航启动失败");
 }
@@ -49,6 +52,7 @@
     [self driveManager:manager error:error];
 }
 - (void)driveManager:(AMapNaviDriveManager *)manager error:(NSError *)error {
+    if (manager == self.manager && self.simulatorRunning && error.code == AMapNaviErrorNoGPSPermission) return;
     if (manager == self.manager && self.report) self.report([NSString stringWithFormat:@"%@ (%ld) %@", error.domain, (long)error.code, error.localizedDescription]);
 }
 - (void)driveManager:(AMapNaviDriveManager *)manager updateNaviInfo:(AMapNaviInfo *)info {
@@ -72,11 +76,18 @@
     if (back.count == front.count && back.count <= 8) {
         for (NSUInteger index = 0; index < back.count; index++) {
             NSNumber *base = masks[back[index]], *active = masks[front[index]];
-            if (!base || (!active && ![front[index] isEqual:@"255"]) || (active.intValue & ~base.intValue)) { result.length = 0; break; }
             uint8_t lane = base.intValue | (active.intValue << 3);
+            if (!base || (!active && ![front[index] isEqual:@"255"]) || (active.intValue & ~base.intValue)) {
+                BOOL selectedLane = ![front[index] isEqual:@"255"];
+                NSString *value = selectedLane ? front[index] : back[index];
+                NSInteger code = value.integerValue;
+                BOOL known = code >= 0 && code <= 23 && [value isEqualToString:@(code).stringValue];
+                lane = 128 | (known && selectedLane ? 32 : 0) | (known ? code : 31);
+            }
             [result appendBytes:&lane length:1];
         }
     }
+    if (![self.lanes isEqualToData:result]) NSLog(@"[MotoDemo] SDK junction lanes=%lu segment=%ld", (unsigned long)result.length,(long)self.info.currentSegmentIndex);
     self.lanes = result;
     [self emitPosition:NO];
 }
@@ -108,11 +119,33 @@
     state.trafficName = @"unknown";
     state.nowMs = (uint64_t)(NSDate.date.timeIntervalSince1970 * 1000);
     NSArray *turns = @[@"unknown",@"continue",@"left",@"right",@"slight_left",@"slight_right",@"sharp_left",@"sharp_right",@"u_turn_left",@"continue",@"continue",@"roundabout",@"exit"];
-    NSUInteger turn = self.info.iconType;
+    NSInteger segmentIndex = fix.currentSegmentIndex;
+    AMapNaviSegment *current = segmentIndex >= 0 && segmentIndex < (NSInteger)route.routeSegments.count ? route.routeSegments[segmentIndex] : nil;
+    BOOL sameSegment = self.info && self.info.currentSegmentIndex == segmentIndex;
+    NSInteger meters = sameSegment ? self.info.segmentRemainDistance : -1;
+    NSUInteger turn = sameSegment && self.info.iconType != AMapNaviIconTypeNone ? self.info.iconType : current.iconType;
+    if (meters <= 0 && current && fix.isMatchNaviPath && fix.currentLinkIndex >= 0 && fix.currentLinkIndex < (NSInteger)current.links.count) {
+        AMapNaviLink *link = current.links[fix.currentLinkIndex];
+        if (fix.currentPointIndex >= 0 && fix.currentPointIndex < (NSInteger)link.coordinates.count) {
+            double remaining = 0;
+            AMapNaviPoint *previous = fix.coordinate;
+            for (NSUInteger index = (NSUInteger)fix.currentPointIndex + 1; index < link.coordinates.count; ++index) {
+                AMapNaviPoint *next = link.coordinates[index];
+                remaining += hypot((next.latitude - previous.latitude) * 111200, (next.longitude - previous.longitude) * 111200 * cos(previous.latitude * M_PI / 180));
+                previous = next;
+            }
+            for (NSUInteger index = (NSUInteger)fix.currentLinkIndex + 1; index < current.links.count; ++index) remaining += current.links[index].length;
+            meters = lround(remaining);
+        }
+    }
     state.maneuverTypeName = turn == AMapNaviIconTypeArrivedDestination ? @"arrive" : (turn < turns.count ? turns[turn] : @"unknown");
-    state.hasNextManeuver = self.info && !arrived && ![state.maneuverTypeName isEqualToString:@"unknown"];
-    state.maneuverID = MAX(0,self.info.currentSegmentIndex) + 1;
-    state.distanceToManeuverM = MAX(0,self.info.segmentRemainDistance);
+    state.hasNextManeuver = !arrived && meters >= 0 && (current || sameSegment);
+    state.maneuverID = MAX(0,segmentIndex) + 1;
+    state.distanceToManeuverM = MAX(0,meters);
+    if (NSDate.timeIntervalSinceReferenceDate - self.distanceLogTime > 3) {
+        self.distanceLogTime = NSDate.timeIntervalSinceReferenceDate;
+        NSLog(@"[MotoDemo] junction valid=%d sdk=%ld outgoing=%ld icon=%lu", state.hasNextManeuver,(long)(self.info ? self.info.segmentRemainDistance : -1),(long)meters,(unsigned long)turn);
+    }
     state.roadName = self.info.nextRoadName ?: @"";
     state.instructionText = @"";
     if (!arrived) state.guidanceLanes = self.lanes;
@@ -142,22 +175,53 @@
             for (; point < coords.count && points.count < 24; ++point) append(coords[point]);
         }
     }
-    state.routeViewPoints = points;
     void (^mark)(AMapNaviPoint *,uint8_t) = ^(AMapNaviPoint *coordinate,uint8_t flag) {
         if (!coordinate) return;
-        double minimum = 15 * 15;
+        double minimum = 20 * 20;
+        double fraction = 0;
+        double eastScale = 111200 * cos(coordinate.latitude * M_PI / 180);
         NSInteger nearest = -1;
         for (NSUInteger index = 1; index < points.count; ++index) {
             MotoNavPointValue *point = points[index];
-            double north = (point.latitudeDeg - coordinate.latitude) * 111200;
-            double east = (point.longitudeDeg - coordinate.longitude) * 111200 * cos(coordinate.latitude * M_PI / 180);
+            MotoNavPointValue *previous = points[index - 1];
+            double north = (previous.latitudeDeg - coordinate.latitude) * 111200;
+            double east = (previous.longitudeDeg - coordinate.longitude) * eastScale;
+            double dy = (point.latitudeDeg - previous.latitudeDeg) * 111200;
+            double dx = (point.longitudeDeg - previous.longitudeDeg) * eastScale;
+            double lengthSquared = dx*dx + dy*dy;
+            if (lengthSquared < .01) continue;
+            double along = -(north*dy + east*dx) / lengthSquared;
+            if ((index == 1 && along < 0) || (index+1 == points.count && along > 1)) continue;
+            along = MAX(0, MIN(1, along));
+            north += dy*along;
+            east += dx*along;
             double squared = north*north + east*east;
-            if (squared < minimum) { minimum = squared; nearest = index; }
+            if (squared < minimum) { minimum = squared; nearest = index; fraction = along; }
         }
-        if (nearest >= 0) ((uint8_t *)hints.mutableBytes)[3 + nearest] |= flag;
+        if (nearest < 0) return;
+        if (fraction <= .01 && nearest > 1) nearest--;
+        else if (fraction > .01 && fraction < .99) {
+            MotoNavPointValue *first = points[nearest-1], *last = points[nearest];
+            MotoNavPointValue *pin = [MotoNavPointValue new];
+            pin.latitudeDeg = first.latitudeDeg + fraction*(last.latitudeDeg-first.latitudeDeg);
+            pin.longitudeDeg = first.longitudeDeg + fraction*(last.longitudeDeg-first.longitudeDeg);
+            uint8_t status = ((const uint8_t *)hints.bytes)[3 + nearest] & 7;
+            [points insertObject:pin atIndex:nearest];
+            [hints replaceBytesInRange:NSMakeRange(3+nearest,0) withBytes:&status length:1];
+            if (points.count > 24) { [points removeLastObject]; hints.length--; }
+        }
+        uint8_t *slot = (uint8_t *)hints.mutableBytes + 3 + nearest;
+        if (flag == 16) *slot |= flag;
+        else *slot = (*slot & 23) | flag;
     };
     for (AMapNaviPoint *signal in route.routeTrafficLights) mark(signal,16);
-    for (AMapNaviCameraInfo *camera in self.cameras ?: route.routeCameras) mark(camera.coordinate,8);
+    void (^markCamera)(AMapNaviCameraInfo *) = ^(AMapNaviCameraInfo *camera) {
+        NSUInteger kind = camera.cameraType <= 11 ? (NSUInteger)camera.cameraType + 2 : 1;
+        mark(camera.coordinate, ((kind & 1) << 3) | ((kind >> 1) << 5));
+    };
+    for (AMapNaviCameraInfo *camera in route.routeCameras) markCamera(camera);
+    for (AMapNaviCameraInfo *camera in self.cameras) markCamera(camera);
+    state.routeViewPoints = points;
     if (!arrived && points.count >= 2) state.roadHints = hints;
     state.hasRouteView = points.count >= 2;
     self.publish(state);
@@ -187,6 +251,7 @@
     self.location = nil;
     self.info = nil;
     self.cameras = nil;
+    self.simulatorRunning = NO;
     self.facility = nil;
     self.lanes = nil;
     [AMapNaviDriveManager destroyInstance];

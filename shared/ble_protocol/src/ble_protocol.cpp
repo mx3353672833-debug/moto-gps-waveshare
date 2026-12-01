@@ -325,6 +325,7 @@ Error validate(const NavigationSnapshot& value) {
   if (((value.flags & NavigationHasRoadHints) != 0) != !value.road_hints.empty()) return Error::OutOfRange;
   if (!value.road_hints.empty() && (value.road_hints.size() < 3 || value.road_hints.size() > 27 || value.road_hints[0] > 4)) return Error::OutOfRange;
   for (auto lane : value.lanes) {
+    if ((lane & 0xc0U) == 0x80U) continue;
     const unsigned background = lane & 7U, selected = lane >> 3U;
     if (!background || (selected & ~background)) return Error::OutOfRange;
   }

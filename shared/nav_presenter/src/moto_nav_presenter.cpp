@@ -337,7 +337,8 @@ void NavPresenter::update(const NavSnapshot& snapshot) {
   ui_state_.remaining_distance_m =
       rounded_saturated<std::uint32_t>(snapshot.remaining_distance_m);
   ui_state_.remaining_time_s = snapshot.remaining_duration_s;
-  ui_state_.guidance_lane_count = snapshot.has_next_maneuver && snapshot.state == NavState::Navigating ? std::min(sizeof(ui_state_.guidance_lanes),snapshot.guidance_lanes.size()) : 0;
+  ui_state_.has_maneuver_distance = snapshot.has_next_maneuver;
+  ui_state_.guidance_lane_count = snapshot.state == NavState::Navigating ? std::min(sizeof(ui_state_.guidance_lanes),snapshot.guidance_lanes.size()) : 0;
   std::copy_n(snapshot.guidance_lanes.begin(),ui_state_.guidance_lane_count,ui_state_.guidance_lanes);
   ui_state_.route_progress_percent = progress_percent(snapshot);
   ui_state_.gps_accuracy_m =
