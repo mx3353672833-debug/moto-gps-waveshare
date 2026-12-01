@@ -46,6 +46,15 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showsDataUse) { DataUseView() }
         .sheet(isPresented: $showsGatewaySettings) { GatewaySettingsView(model: model) }
+        #if DEBUG
+        .alert("使用高德导航演示？", isPresented: $model.showSDKConsent) {
+            Button("同意并开始") { model.acceptSDKDemo() }
+            Button("使用原路线回放") { model.startReplayDemo() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("高德 SDK 将使用固定起终点及运行所需的设备信息进行模拟导航。可在“隐私与数据”查看高德隐私政策。")
+        }
+        #endif
     }
 
     // Derive the stack from the session instead of synchronizing two mutable

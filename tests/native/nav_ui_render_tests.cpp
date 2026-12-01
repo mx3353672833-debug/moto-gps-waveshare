@@ -531,7 +531,7 @@ int main(int argc, char **argv) {
     state.approach_percent = argc == 6 ? std::clamp(std::atoi(argv[5]),0,100) : 0;
     state.road_polylines[0] = {0,6,1,"广通路","126",""};
     state.road_polylines[1] = {6,4,2,"新泺大街","24","2"};
-    state.road_polylines[2] = {10,4,3};
+    state.road_polylines[2] = {10,4,3,"崇华路","00",""};
     moto_nav_ui_set_state(&state);
     pump(260);
     std::ofstream output(argv[4], std::ios::binary);

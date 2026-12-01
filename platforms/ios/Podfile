@@ -1,0 +1,23 @@
+platform :ios, '17.0'
+project 'MotoGPS.xcodeproj'
+
+target 'MotoGPS' do
+  pod 'AMapNavi'
+end
+
+post_install do |installer|
+  installer.pods_project.targets.each do |target|
+    target.build_configurations.each do |configuration|
+      configuration.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '17.0'
+    end
+  end
+end
+
+post_integrate do |_installer|
+  project = Xcodeproj::Project.open('MotoGPS.xcodeproj')
+  app = project.targets.find { |target| target.name == 'MotoGPS' }
+  config = app.build_configurations.find { |item| item.name == 'Debug' }
+  wrapper = project.main_group.find_file_by_path('AMapDebug.xcconfig') || project.main_group.new_file('AMapDebug.xcconfig')
+  config.base_configuration_reference = wrapper
+  project.save
+end

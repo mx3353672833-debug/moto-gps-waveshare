@@ -1,0 +1,20 @@
+PODS:
+  - AMapFoundation (1.9.5)
+  - AMapNavi (11.3.300):
+    - AMapFoundation (>= 1.9.5)
+
+DEPENDENCIES:
+  - AMapNavi
+
+SPEC REPOS:
+  trunk:
+    - AMapFoundation
+    - AMapNavi
+
+SPEC CHECKSUMS:
+  AMapFoundation: e3561d544295f0a59470cd1396985f5f7a15d8aa
+  AMapNavi: 63f58058794b105a64e9e768d0dd423ffef3bde0
+
+PODFILE CHECKSUM: 587507d7d8c4ce326bafa78b04631e5d72064d91
+
+COCOAPODS: 1.16.2

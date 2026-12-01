@@ -24,6 +24,8 @@
 	<false/>
 	<key>MOTOGPSGatewayBaseURL</key>
 	<string>https://example.invalid/moto-gps/api/</string>
+	<key>MotoAMapKey</key>
+	<string>$(AMAP_IOS_KEY)</string>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>MOTO GPS 需要读取并控制 Apple Music 播放，以便在车把圆屏上切歌和暂停。</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>

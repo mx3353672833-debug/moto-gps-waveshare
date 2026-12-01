@@ -1,6 +1,7 @@
 #include "moto_nav_ui.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -86,6 +87,14 @@ struct Ui {
     struct RoadGlyph { uint32_t letter; int16_t x, y; };
     RoadGlyph road_glyphs[144]{};
     unsigned road_glyph_count = 0;
+    struct LabelPlacement {
+        char name[40];
+        unsigned road_index;
+        float fraction;
+        float x, y;
+        int order;
+    };
+    std::array<LabelPlacement, 6> label_placements{};
     bool labels_dirty = true;
     lv_obj_t *nav_buildings[MOTO_UI_BUILDING_FOOTPRINT_CAPACITY]{};
     MapPolyline nav_building_lines[MOTO_UI_BUILDING_FOOTPRINT_CAPACITY]{};
@@ -476,10 +485,18 @@ void layout_road_names() {
     lv_area_t occupied[6];
     const char *names[6];
     unsigned placed = 0;
-    for(unsigned index = 0; index < ui.nav_road_polyline_count && placed < 6; ++index) {
+    const auto previous = ui.label_placements;
+    ui.label_placements = {};
+    for(unsigned pass = 0; pass < 2; ++pass) {
+      for(unsigned index = 0; index < ui.nav_road_polyline_count && placed < 2; ++index) {
         const auto &road = ui.nav_road_lines[index];
         const auto *name = ui.nav_road_spans[index].name;
         if(!name[0] || road.count < 2) continue;
+        const auto prior = std::find_if(previous.begin(), previous.end(), [&](const Ui::LabelPlacement &entry) {
+            return entry.road_index == index && std::strcmp(entry.name, name) == 0;
+        });
+        const bool retained = prior != previous.end();
+        if((pass == 0) != retained) continue;
         bool duplicate = false;
         for(unsigned prior = 0; prior < placed; ++prior) duplicate |= std::strcmp(name, names[prior]) == 0;
         if(duplicate) continue;
@@ -505,11 +522,15 @@ void layout_road_names() {
         }
         const float half = (count-1)*9.F;
         if(length < 2*half+4) continue;
-        for(const int shift : {0,-1,1,-2,2}) {
-            const float center = std::clamp(anchor+shift*(2*half+24),half,length-half);
+        for(const int shift : {3,0,-1,1,-2,2}) {
+            if(shift == 3 && !retained) continue;
+            const float center = std::clamp(shift == 3 ? prior->fraction*length : anchor+shift*(2*half+24),half,length-half);
+            const auto midpoint = road_position(road, center);
+            if(shift == 3 && std::hypot(midpoint.x-prior->x, midpoint.y-prior->y) > px(60)) continue;
             const auto first = road_position(road,center-half), last = road_position(road,center+half);
             const float dx = last.x-first.x, dy = last.y-first.y;
-            const int order = (std::abs(dx)>std::abs(dy)?dx:dy)<0 ? -1 : 1;
+            const bool ambiguous = std::abs(std::abs(dx)-std::abs(dy)) < 0.18F*std::max(std::abs(dx),std::abs(dy));
+            const int order = retained && ambiguous ? prior->order : ((std::abs(dx)>std::abs(dy)?dx:dy)<0 ? -1 : 1);
             lv_point_t positions[40];
             lv_area_t box{10000,10000,-10000,-10000};
             bool fits = true;
@@ -525,12 +546,21 @@ void layout_road_names() {
             for(unsigned prior=0; fits && prior<placed; ++prior) fits=!lv_area_is_on(&occupied[prior],&box);
             if(!fits || ui.road_glyph_count + count > 144) continue;
             names[placed]=name;
+            auto &saved = ui.label_placements[placed];
+            std::snprintf(saved.name, sizeof(saved.name), "%s", name);
+            saved.road_index = index;
+            saved.fraction = center/length;
+            saved.x = midpoint.x;
+            saved.y = midpoint.y;
+            saved.order = order;
+            lv_area_increase(&box, px(10), px(6));
             occupied[placed++]=box;
             for(unsigned glyph=0; glyph<count; ++glyph) {
                 ui.road_glyphs[ui.road_glyph_count++] = {letters[glyph], static_cast<int16_t>(positions[glyph].x), static_cast<int16_t>(positions[glyph].y)};
             }
             break;
         }
+      }
     }
 }
 
@@ -557,7 +587,7 @@ void draw_road_names(lv_event_t *event) {
 }
 
 void draw_lanes(lv_layer_t *layer, const lv_draw_line_dsc_t &surface, float start_radius,
-                float end_radius, const moto_ui_polyline_span_t &span) {
+                float end_radius, const moto_ui_polyline_span_t &span, float distance_before) {
     const int forward = std::strlen(span.forward_lanes), backward = std::strlen(span.backward_lanes);
     const int total = forward + backward;
     if(!total || ui.approach_percent <= 35) return;
@@ -577,23 +607,36 @@ void draw_lanes(lv_layer_t *layer, const lv_draw_line_dsc_t &surface, float star
     lv_draw_line_dsc_t marking = surface;
     marking.color = kWhite;
     marking.width = 2;
-    marking.opa = (ui.approach_percent-35)*240/65;
+    marking.opa = (ui.approach_percent-35)*155/65;
     auto stroke = [&](float start, float end, float lane, float side1, float side2) {
         marking.p1=position(start,lane,side1);
         marking.p2=position(end,lane,side2);
         lv_draw_line(layer,&marking);
     };
+    const float dash_period = px(38);
     for(int lane=1; lane<total; ++lane) {
-        for(float along=0; along<length; along+=24) stroke(along,std::min(length,along+13),lane,0,0);
+        for(float along=-std::fmod(distance_before,dash_period); along<length; along+=dash_period) {
+            const float end = std::min(length,along+px(13));
+            if(end > 0) stroke(std::max(0.F,along),end,lane,0,0);
+        }
     }
+    marking.opa = (ui.approach_percent-35)*240/65;
     for(int lane=0; lane<total; ++lane) {
         const int sign=lane<backward?-1:1;
         const int mask=sign<0?span.backward_lanes[backward-1-lane]-'0':span.forward_lanes[lane-backward]-'0';
-        if(!mask || mask>7) continue;
-        for(float along=std::min(46.F,length/2); along+9<length; along+=92) {
+        if(mask<0 || mask>7) continue;
+        const float period = mask ? px(135) : px(190);
+        float first = std::fmod(px(46)-distance_before,period);
+        if(first < 0) first += period;
+        for(float along=first; along+9<length; along+=period) {
             const float radius=start_radius+(end_radius-start_radius)*along/length;
-            if(along<9 || radius*2/total<13) continue;
+            if(along<9 || radius*2/total<(mask ? 13 : 9)) continue;
             const float middle=lane+0.5F;
+            if(mask == 0) {
+                stroke(along-3*sign,along+2*sign,middle,-3,0);
+                stroke(along-3*sign,along+2*sign,middle,3,0);
+                continue;
+            }
             stroke(along-7*sign,along,middle,0,0);
             if(mask&2) {
                 stroke(along,along+7*sign,middle,0,0);
@@ -630,6 +673,7 @@ void draw_map_polyline(lv_event_t *event) {
     line.base.layer = layer;
     lv_obj_init_draw_line_dsc(object, LV_PART_MAIN, &line);
     const auto base_width = line.width;
+    float distance_before = 0;
     for(std::uint16_t index = 1; index < polyline->count; ++index) {
         line.p1 = polyline->points[index - 1];
         line.p2 = polyline->points[index];
@@ -644,7 +688,8 @@ void draw_map_polyline(lv_event_t *event) {
             };
             draw_road_surface(layer, line, radius(line.p1.y), radius(line.p2.y));
             if(ui.approach_percent > 35 && polyline != &ui.nav_route_line && polyline != &ui.nav_route_shadow_line) {
-                draw_lanes(layer,line,radius(line.p1.y),radius(line.p2.y),ui.nav_road_spans[polyline-ui.nav_road_lines]);
+                draw_lanes(layer,line,radius(line.p1.y),radius(line.p2.y),ui.nav_road_spans[polyline-ui.nav_road_lines],distance_before);
+                distance_before += segment_length(line.p1,line.p2);
             }
             continue;
         }
@@ -841,6 +886,7 @@ void update_road_geometry(const moto_ui_state_t *state) {
         ui.nav_road_point_count = 0;
         ui.nav_road_polyline_count = 0;
         ui.road_glyph_count = 0;
+        ui.label_placements = {};
         ui.nav_road_scene_revision = state->map_scene_revision;
         for(lv_obj_t *road : ui.nav_roads) {
             lv_obj_add_flag(road, LV_OBJ_FLAG_HIDDEN);

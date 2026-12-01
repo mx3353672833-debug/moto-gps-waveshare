@@ -31,7 +31,7 @@ android {
     ndkVersion = "28.2.13676358"
 
     defaultConfig {
-        applicationId = "top.maler.motogps"
+        applicationId = "com.apex.ai"
         minSdk = 26
         targetSdk = 36
         versionCode = 1
@@ -63,7 +63,6 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
         }
         release {
