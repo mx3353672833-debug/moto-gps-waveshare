@@ -95,6 +95,16 @@ moto::ble::NavigationSnapshot SnapshotFromInput(
   snapshot.display_page = DisplayPageFromName(input.displayPageName);
   snapshot.maneuver = ManeuverFromName(input.maneuverName);
   snapshot.traffic = TrafficFromName(input.trafficName);
+  if (input.roadHints.length >= 3 && input.roadHints.length <= 27) {
+    const auto *bytes = static_cast<const uint8_t *>(input.roadHints.bytes);
+    snapshot.road_hints.assign(bytes, bytes + input.roadHints.length);
+    snapshot.flags |= moto::ble::NavigationHasRoadHints;
+  }
+  if (input.guidanceLanes.length && input.guidanceLanes.length <= 8) {
+    const auto *bytes = static_cast<const uint8_t *>(input.guidanceLanes.bytes);
+    snapshot.lanes.assign(bytes, bytes + input.guidanceLanes.length);
+    snapshot.flags |= moto::ble::NavigationHasLanes;
+  }
   if (input.hasDestination) {
     snapshot.flags |= moto::ble::NavigationHasDestination;
   }

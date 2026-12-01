@@ -519,6 +519,8 @@ struct ContentView: View {
                     Label("演示中的位置与行驶过程为模拟数据。", systemImage: "info.circle")
                         .font(.footnote)
                         .foregroundStyle(Color.secondary)
+                    LabeledContent("导航数据来源", value: model.demoSource)
+                    Toggle("在圆屏预览模拟路况、车道和摄像头", isOn: $model.previewRoadEvents)
                 } footer: {
                     Text("道路数据 © OpenStreetMap contributors")
                 }
@@ -812,7 +814,9 @@ struct ContentView: View {
     }
 
     private var trafficStatus: String {
-        if model.isDemoActive { return "演示中" }
+        if model.isDemoActive && model.previewRoadEvents { return "拥堵（模拟预览）" }
+        if let status = ["free_flow":"畅通", "slow":"缓行", "congested":"拥堵", "severe":"严重拥堵"][model.navigation.trafficName] { return status }
+        if model.isDemoActive { return "暂无路况数据" }
         if model.navigation.trafficRequestInFlight { return "更新中" }
         return model.navigation.networkName == "online" ? "在线" : "离线"
     }

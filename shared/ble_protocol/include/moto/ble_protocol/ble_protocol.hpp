@@ -368,13 +368,15 @@ enum NavigationFlag : std::uint16_t {
   NavigationRouteRequestInFlight = 1U << 5U,
   NavigationTrafficRequestInFlight = 1U << 6U,
   NavigationHasRouteView = 1U << 7U,
+  NavigationHasLanes = 1U << 8U,
+  NavigationHasRoadHints = 1U << 9U,
 };
 
 constexpr std::uint16_t kKnownNavigationFlags =
     NavigationHasDestination | NavigationHasFix | NavigationGnssStale |
     NavigationOffRoute | NavigationHasNextManeuver |
     NavigationRouteRequestInFlight | NavigationTrafficRequestInFlight |
-    NavigationHasRouteView;
+    NavigationHasRouteView | NavigationHasLanes | NavigationHasRoadHints;
 
 struct NavigationSnapshot {
   NavigationState state = NavigationState::Idle;
@@ -399,6 +401,8 @@ struct NavigationSnapshot {
   std::uint8_t roundabout_exit = 0;
   std::string road_name;
   std::string instruction;
+  std::vector<std::uint8_t> lanes;
+  std::vector<std::uint8_t> road_hints;
 
   bool operator==(const NavigationSnapshot& rhs) const noexcept;
 };

@@ -315,11 +315,17 @@ void test_crc_and_sequence_primitives() {
 }
 
 void test_all_message_round_trips() {
+  auto guided = navigation_fixture();
+  guided.flags |= NavigationHasLanes;
+  guided.lanes = {1, 2, 36, 38};
+  guided.flags |= NavigationHasRoadHints;
+  guided.road_hints = {2,100,0,0,11,18};
   const std::vector<Message> messages = {
       Message{connection_fixture()},
       Message{heartbeat_fixture()},
       Message{ack_fixture()},
       Message{navigation_fixture()},
+      Message{guided},
       Message{geometry_fixture()},
       Message{traffic_fixture()},
       Message{media_fixture()},

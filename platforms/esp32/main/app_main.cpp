@@ -169,6 +169,7 @@ extern "C" void app_main(void) {
   }
 
   moto_nav_ui_create();
+  moto_nav_ui_set_local_clock(standby_local_minute);
   static moto::nav::NavPresenter presenter;
   static PhoneNavBridge phone_bridge(presenter, set_doudou_navigation_active);
   static BleNavTransport transport;

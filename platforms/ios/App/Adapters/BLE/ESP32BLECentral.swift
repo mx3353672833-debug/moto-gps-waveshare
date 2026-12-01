@@ -176,6 +176,7 @@ struct BLEMapSceneDelivery {
 
 @MainActor
 final class ESP32BLECentral: NSObject {
+    var previewRoadEvents = false
     // UUIDs belong to the CoreBluetooth transport adapter; the byte format is
     // implemented only by shared/ble_protocol through MotoBLEProtocolBridge.
     private static let serviceUUID = CBUUID(string: MotoBLEProtocolCodec.serviceUUIDString())
@@ -1140,6 +1141,17 @@ final class ESP32BLECentral: NSObject {
         input.roadName = state.roadName
         input.instructionText = state.instructionText
         input.trafficName = state.trafficName
+        input.guidanceLanes = state.guidanceLanes
+        input.roadHints = state.roadHints
+        if previewRoadEvents, state.stateName == "navigating", state.routeViewPoints.count >= 2 {
+            let count = min(24, state.routeViewPoints.count)
+            var hints = [UInt8](repeating: 3, count: count)
+            hints[1] |= 8
+            hints[min(2,count - 1)] |= 16
+            input.roadHints = Data([4,0,0] + hints)
+            input.guidanceLanes = Data([1,18,4])
+            input.trafficName = "congested"
+        }
         return input
     }
 

@@ -9,6 +9,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var navigationFailure: String?
     @Published private(set) var isNavigationActive = false
     @Published private(set) var isDemoActive = false
+    @Published var previewRoadEvents = false {
+        didSet { bluetooth.previewRoadEvents = isDemoActive && previewRoadEvents; bluetooth.sendNavigationSnapshot(navigation) }
+    }
+    @Published private(set) var demoSource = "高德 SDK"
 
     @Published var destinationQuery = ""
     @Published private(set) var placeResults: [PlaceSearchResult] = []
@@ -127,6 +131,9 @@ final class AppModel: ObservableObject {
         if ProcessInfo.processInfo.arguments.contains("--moto-demo-on-launch") {
             Task { @MainActor [weak self] in
                 self?.startDemoNavigation()
+                if ProcessInfo.processInfo.arguments.contains("--moto-preview-road-events"), self?.isDemoActive == true {
+                    self?.previewRoadEvents = true
+                }
             }
         }
         #endif
@@ -389,6 +396,7 @@ final class AppModel: ObservableObject {
         navigationFailure = nil
         let demo = AMapDriveProbe()
         sdkDemo = demo
+        demoSource = "高德 SDK"
         sdkDeadline = Task { [weak self, weak demo] in
             try? await Task.sleep(for: .seconds(12))
             guard !Task.isCancelled, let self, let demo, self.sdkDemo === demo else { return }
@@ -418,6 +426,7 @@ final class AppModel: ObservableObject {
     #endif
 
     func startReplayDemo() {
+        demoSource = "路线回放"
         surroundingMap.reset()
         runtime?.stop()
         let demoSession = DemoNavigationSession()
@@ -433,8 +442,7 @@ final class AppModel: ObservableObject {
         navigationFailure = nil
         isDemoActive = true
         let started = runtime.start(
-            destination: JinanDemoFixture.requestedDestinationWGS84,
-            destinationPOIID: JinanDemoFixture.destinationPOIID
+            destination: ChinaCoordinateTransform.gcj02ToWGS84(GCJ02Point(longitudeDeg: 116.905920, latitudeDeg: 36.651305))
         )
         isNavigationActive = started
         if !started {
@@ -444,6 +452,7 @@ final class AppModel: ObservableObject {
     }
 
     func stopNavigation() {
+        previewRoadEvents = false
         #if DEBUG
         sdkDeadline?.cancel()
         if let demo = sdkDemo {
@@ -513,6 +522,11 @@ final class AppModel: ObservableObject {
     }
 
     private func receiveNavigation(_ snapshot: MotoNavCoreSnapshot) {
+        #if DEBUG
+        if isDemoActive && snapshot.totalDistanceM > 0 && navigation.routeID != snapshot.routeID {
+            NSLog("[MotoDemo] route=%@ total=%.0fm remaining=%.0fm", snapshot.routeID, snapshot.totalDistanceM, snapshot.remainingDistanceM)
+        }
+        #endif
         navigation = snapshot
         if snapshot.stateName == "navigating" || snapshot.stateName == "arrived" { navigationFailure = nil }
         bluetooth.sendNavigationSnapshot(snapshot)

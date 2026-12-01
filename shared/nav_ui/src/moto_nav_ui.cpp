@@ -15,6 +15,7 @@
 LV_FONT_DECLARE(moto_font_nav_16);
 
 namespace {
+int (*local_minutes_today)() = nullptr;
 
 constexpr lv_color_t kBlack = LV_COLOR_MAKE(0x05, 0x06, 0x07);
 constexpr lv_color_t kWhite = LV_COLOR_MAKE(0xF3, 0xF4, 0xEF);
@@ -139,12 +140,22 @@ struct Ui {
     lv_obj_t *nav_marker = nullptr;
     lv_obj_t *nav_status = nullptr;
     lv_obj_t *nav_card = nullptr;
+    lv_obj_t *lane_strip = nullptr;
+    std::array<uint8_t, 8> lane_bytes{};
+    unsigned lane_count = 0;
+    lv_obj_t *trip = nullptr;
+    lv_obj_t *eta = nullptr;
+    lv_obj_t *remaining = nullptr;
+    lv_obj_t *trip_road = nullptr;
+    lv_obj_t *trip_progress = nullptr;
     lv_obj_t *nav_road_label = nullptr;
     lv_obj_t *nav_distance = nullptr;
     lv_obj_t *nav_unit = nullptr;
     lv_obj_t *nav_maneuver = nullptr;
     moto_maneuver_t nav_maneuver_type = MOTO_MANEUVER_STRAIGHT;
     lv_obj_t *nav_speed_badge = nullptr;
+    lv_obj_t *facility_label = nullptr;
+    std::array<uint8_t, MOTO_UI_ROUTE_POINT_CAPACITY> route_hints{};
     lv_obj_t *nav_speed_value = nullptr;
     lv_obj_t *nav_progress = nullptr;
 
@@ -339,6 +350,7 @@ void show_page(moto_ui_page_t page, bool reveal_on_same_page = false) {
         page = MOTO_UI_PAGE_NAVIGATION;
     }
     const bool changed = page != ui.page;
+    if(changed && ui.trip) lv_obj_add_flag(ui.trip, LV_OBJ_FLAG_HIDDEN);
     ui.page = page;
     for(int i = 0; i < MOTO_UI_PAGE_COUNT; ++i) {
         if(i == static_cast<int>(page)) {
@@ -653,6 +665,8 @@ void draw_lanes(lv_layer_t *layer, const lv_draw_line_dsc_t &surface, float star
     }
 }
 
+void draw_disc(lv_layer_t *layer, int x, int y, int diameter, lv_color_t color, lv_opa_t opacity);
+
 void draw_map_polyline(lv_event_t *event) {
     lv_obj_t *object = lv_event_get_target_obj(event);
     const auto code = lv_event_get_code(event);
@@ -673,6 +687,7 @@ void draw_map_polyline(lv_event_t *event) {
     line.base.layer = layer;
     lv_obj_init_draw_line_dsc(object, LV_PART_MAIN, &line);
     const auto base_width = line.width;
+    const auto base_color = line.color;
     float distance_before = 0;
     for(std::uint16_t index = 1; index < polyline->count; ++index) {
         line.p1 = polyline->points[index - 1];
@@ -682,6 +697,10 @@ void draw_map_polyline(lv_event_t *event) {
         line.p1.y += object_area.y1;
         line.p2.y += object_area.y1;
         if(polyline->road_surface) {
+            if(polyline == &ui.nav_route_line) {
+                const auto status = ui.route_hints[index] & 7;
+                line.color = status >= 3 ? kRed : status == 2 ? kAmber : status == 1 ? kGreen : base_color;
+            }
             const auto radius = [&](float screen_y) {
                 return std::max(0.45F, base_width * 0.5F * std::clamp(
                     (screen_y - object_area.y1 - px(60)) / static_cast<float>(px(230)), 0.15F, 1.5F));
@@ -698,6 +717,29 @@ void draw_map_polyline(lv_event_t *event) {
         line.width = std::max(1L, std::lround(base_width * scale));
         draw_map_line(layer, line);
         line.round_start = 0;
+    }
+    if(polyline == &ui.nav_route_line) {
+        for(unsigned index = 1; index < polyline->count; ++index) {
+            const int x = object_area.x1 + polyline->points[index].x;
+            const int y = object_area.y1 + polyline->points[index].y;
+            const auto hint = ui.route_hints[index];
+            if(hint & 8) {
+                lv_draw_rect_dsc_t badge;
+                lv_draw_rect_dsc_init(&badge);
+                badge.bg_color = kMapInk; badge.radius = px(3); badge.border_width = 1; badge.border_color = kWhite;
+                lv_area_t box{x-px(12),y-px(15),x+px(4),y-px(3)};
+                lv_draw_rect(layer,&badge,&box);
+                draw_disc(layer,x-px(4),y-px(9),px(7),kWhite,LV_OPA_COVER);
+                draw_disc(layer,x-px(4),y-px(9),px(3),kMapInk,LV_OPA_COVER);
+            }
+            if(hint & 16) {
+                lv_draw_rect_dsc_t badge;
+                lv_draw_rect_dsc_init(&badge); badge.bg_color = kMapInk; badge.radius = px(4);
+                lv_area_t box{x+px(5),y-px(19),x+px(14),y-px(2)};
+                lv_draw_rect(layer,&badge,&box);
+                for(int offset : {5,10,15}) draw_disc(layer,x+px(10),y-px(offset),px(3),kWhite,LV_OPA_COVER);
+            }
+        }
     }
 }
 
@@ -1658,7 +1700,38 @@ void update_navigation(const moto_ui_state_t *state) {
         state->route_request_in_flight != 0;
     set_navigation_guidance_visible(has_guidance);
     refresh_lifecycle();
+    const unsigned count = has_guidance && state->mode == MOTO_UI_NAVIGATING ? std::min<unsigned>(state->guidance_lane_count, ui.lane_bytes.size()) : 0;
+    if(std::memcmp(ui.route_hints.data(),state->route_hints,ui.route_hints.size())) {
+        std::copy_n(state->route_hints,ui.route_hints.size(),ui.route_hints.begin());
+        lv_obj_invalidate(ui.nav_route);
+    }
+    lv_obj_set_flag(ui.facility_label,LV_OBJ_FLAG_HIDDEN,!has_guidance || !state->facility_type);
+    if(state->facility_type) {
+        const char *types[] = {"", "服务区", "收费站", "检查站", "模拟预览"};
+        lv_label_set_text_fmt(ui.facility_label,"%s",types[std::min<unsigned>(4,state->facility_type)]);
+        if(state->facility_type < 4) lv_label_set_text_fmt(ui.facility_label,"%s\n%u m",types[state->facility_type],unsigned(state->facility_distance_m));
+        lv_obj_align_to(ui.facility_label,ui.nav_speed_badge,LV_ALIGN_OUT_TOP_MID,0,-px(3));
+    }
+    if(count != ui.lane_count || std::memcmp(ui.lane_bytes.data(), state->guidance_lanes, count)) {
+        ui.lane_count = count;
+        std::copy_n(state->guidance_lanes, count, ui.lane_bytes.begin());
+        lv_obj_set_width(ui.lane_strip, px(static_cast<int>(std::max(1U, count)) * 30));
+        lv_obj_align(ui.lane_strip, LV_ALIGN_TOP_MID, 0, px(110));
+        lv_obj_invalidate(ui.lane_strip);
+    }
+    lv_obj_set_flag(ui.lane_strip, LV_OBJ_FLAG_HIDDEN, count == 0);
+    if(!has_guidance || state->mode == MOTO_UI_ARRIVED) lv_obj_add_flag(ui.trip, LV_OBJ_FLAG_HIDDEN);
     if(!has_guidance) return;
+    const int now = local_minutes_today ? local_minutes_today() : -1;
+    if(now >= 0 && now < 1440 && state->remaining_time_s) {
+        const unsigned eta = (now + state->remaining_time_s / 60U) % 1440U;
+        lv_label_set_text_fmt(ui.eta, "%02u:%02u", eta / 60, eta % 60);
+    } else lv_label_set_text(ui.eta, "--:--");
+    char metrics[80];
+    std::snprintf(metrics, sizeof(metrics), "剩余 %.1f 公里   %u 分钟", state->remaining_distance_m / 1000.0, unsigned(std::ceil(state->remaining_time_s / 60.0)));
+    lv_label_set_text(ui.remaining, metrics);
+    lv_bar_set_value(ui.trip_progress, state->route_progress_percent, LV_ANIM_OFF);
+    lv_label_set_text_fmt(ui.trip_road, "%s%s", state->next_road_name && *state->next_road_name ? "下一道路  " : "", state->next_road_name ? state->next_road_name : "");
 
     char value[16];
     const char *unit = "m";
@@ -1786,6 +1859,49 @@ void create_page_dots() {
     reveal_page_dots();
 }
 
+void glass_surface(lv_obj_t *object, unsigned top, unsigned bottom, lv_opa_t opacity) {
+    lv_obj_set_style_bg_color(object, lv_color_hex(top), 0);
+    lv_obj_set_style_bg_grad_color(object, lv_color_hex(bottom), 0);
+    lv_obj_set_style_bg_grad_dir(object, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_opa(object, opacity, 0);
+    lv_obj_set_style_border_color(object, lv_color_white(), 0);
+    lv_obj_set_style_border_opa(object, LV_OPA_70, 0);
+    lv_obj_set_style_border_width(object, 1, 0);
+    lv_obj_set_style_radius(object, px(16), 0);
+}
+
+void draw_guidance_lanes(lv_event_t *event) {
+    lv_area_t area;
+    lv_obj_get_coords(ui.lane_strip, &area);
+    lv_draw_line_dsc_t pen;
+    lv_draw_line_dsc_init(&pen);
+    pen.width = px(2);
+    auto line = [&](int left, int top, int right, int bottom) {
+        pen.p1 = {left, top}; pen.p2 = {right, bottom};
+        lv_draw_line(lv_event_get_layer(event), &pen);
+    };
+    for(unsigned index = 0; index < ui.lane_count; ++index) {
+        const unsigned lane = ui.lane_bytes[index];
+        const int center = area.x1 + px(30 * static_cast<int>(index) + 15), middle = area.y1 + px(16);
+        for(unsigned direction : {1U, 2U, 4U}) {
+            if(!(lane & direction)) continue;
+            pen.color = (lane >> 3) & direction ? lv_color_white() : lv_color_hex(0x909da6);
+            if(direction == 2) {
+                line(center,middle,center,middle-px(9));
+                for(int side : {-1,1}) line(center,middle-px(9),center+side*px(4),middle-px(5));
+            } else {
+                const int side = direction == 1 ? -1 : 1;
+                const int tip = center+side*px(9);
+                line(center,middle,center,middle-px(4));
+                line(center,middle-px(4),tip,middle-px(4));
+                for(int delta : {-1,1}) line(tip,middle-px(4),tip-side*px(4),middle-px(4)+delta*px(4));
+            }
+        }
+        pen.color = lane >> 3 ? lv_color_white() : lv_color_hex(0x909da6);
+        line(center,middle,center,middle+px(8));
+    }
+}
+
 void create_navigation_page() {
     lv_obj_t *page = ui.pages[MOTO_UI_PAGE_NAVIGATION];
     ui.nav_map = make_layer(page);
@@ -1884,7 +2000,9 @@ void create_navigation_page() {
     lv_obj_set_style_bg_opa(ui.nav_card, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(ui.nav_card, 1, 0);
     lv_obj_set_style_border_color(ui.nav_card, kBuildingLandmark, 0);
-    lv_obj_remove_flag(ui.nav_card, LV_OBJ_FLAG_CLICKABLE);
+    glass_surface(ui.nav_card, 0xffffff, 0xd6e8ef, LV_OPA_80);
+    lv_obj_add_flag(ui.nav_card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(ui.nav_card, [](lv_event_t *) { lv_obj_remove_flag(ui.trip, LV_OBJ_FLAG_HIDDEN); }, LV_EVENT_CLICKED, nullptr);
     ui.nav_maneuver = lv_obj_create(page);
     lv_obj_remove_style_all(ui.nav_maneuver);
     lv_obj_set_size(ui.nav_maneuver, px(48), px(48));
@@ -1917,6 +2035,10 @@ void create_navigation_page() {
     lv_obj_align(ui.nav_speed_value, LV_ALIGN_CENTER, 0, -px(6));
     auto *speed_unit = make_label(ui.nav_speed_badge, &lv_font_montserrat_16, kMapInk, "km/h");
     lv_obj_align(speed_unit, LV_ALIGN_CENTER, 0, px(14));
+    ui.facility_label = make_label(page,&moto_font_nav_16,kMapInk,"");
+    lv_obj_set_style_bg_color(ui.facility_label,kWhite,0);
+    lv_obj_set_style_bg_opa(ui.facility_label,LV_OPA_90,0);
+    lv_obj_set_style_text_align(ui.facility_label,LV_TEXT_ALIGN_CENTER,0);
 
     ui.nav_progress = lv_arc_create(page);
     lv_obj_set_size(ui.nav_progress, px(316), px(316));
@@ -1936,6 +2058,39 @@ void create_navigation_page() {
     // Connection lifecycle overlay. The composition follows the same circular
     // safe area as the navigation instrument and intentionally uses one hero
     // symbol instead of a dashboard of technical status labels.
+    ui.lane_strip = make_layer(page);
+    lv_obj_set_height(ui.lane_strip, px(31));
+    lv_obj_remove_flag(ui.lane_strip, LV_OBJ_FLAG_CLICKABLE);
+    glass_surface(ui.lane_strip, 0x374c5c, 0x192d3a, LV_OPA_90);
+    lv_obj_add_event_cb(ui.lane_strip, draw_guidance_lanes, LV_EVENT_DRAW_MAIN_END, nullptr);
+    ui.trip = make_layer(page);
+    glass_surface(ui.trip, 0x253e50, 0x101f2c, LV_OPA_90);
+    lv_obj_add_flag(ui.trip, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(ui.trip, LV_OBJ_FLAG_HIDDEN);
+    auto trip_label = [](const char *text, int top, const lv_font_t *font) {
+        auto *label = make_label(ui.trip,font,kWhite,text);
+        lv_obj_align(label, LV_ALIGN_TOP_MID, 0, px(top));
+        return label;
+    };
+    trip_label("行程详情", 42, &moto_font_nav_16);
+    trip_label("预计到达", 83, &moto_font_nav_16);
+    ui.eta = trip_label("--:--", 105, &lv_font_montserrat_48);
+    ui.remaining = trip_label("", 165, &moto_font_nav_16);
+    ui.trip_progress = lv_bar_create(ui.trip);
+    lv_obj_set_size(ui.trip_progress, px(166), px(3));
+    lv_obj_align(ui.trip_progress, LV_ALIGN_TOP_MID, 0, px(201));
+    lv_obj_set_style_bg_color(ui.trip_progress, kIce, LV_PART_INDICATOR);
+    ui.trip_road = trip_label("", 219, &moto_font_nav_16);
+    lv_obj_set_width(ui.trip_road, px(216));
+    lv_label_set_long_mode(ui.trip_road, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_align(ui.trip_road, LV_TEXT_ALIGN_CENTER, 0);
+    auto *back = make_layer(ui.trip);
+    lv_obj_set_size(back, px(106), px(36));
+    lv_obj_align(back, LV_ALIGN_TOP_MID, 0, px(266));
+    glass_surface(back, 0x486576, 0x294452, LV_OPA_90);
+    lv_obj_add_flag(back, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(back, [](lv_event_t *) {lv_obj_add_flag(ui.trip, LV_OBJ_FLAG_HIDDEN);}, LV_EVENT_CLICKED, nullptr);
+    lv_obj_center(make_label(back,&moto_font_nav_16,kWhite,"返回地图"));
     ui.nav_lifecycle = make_layer(page);
     lv_obj_set_style_bg_color(ui.nav_lifecycle, kBlack, 0);
     lv_obj_set_style_bg_opa(ui.nav_lifecycle, LV_OPA_COVER, 0);
@@ -2311,6 +2466,10 @@ extern "C" void moto_nav_ui_set_state(const moto_ui_state_t *state) {
         case MOTO_UI_PAGE_MUSIC:
         case MOTO_UI_PAGE_COUNT: break;
     }
+}
+
+extern "C" void moto_nav_ui_set_local_clock(int (*minutes_today)()) {
+    local_minutes_today = minutes_today;
 }
 
 extern "C" void moto_nav_ui_set_motion_state(const moto_ui_state_t *state) {

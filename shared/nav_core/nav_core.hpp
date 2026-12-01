@@ -64,6 +64,8 @@ struct NavCoreConfig {
 };
 
 struct NavSnapshot {
+  std::vector<std::uint8_t> guidance_lanes;
+  std::vector<std::uint8_t> road_hints;
   NavState state = NavState::Idle;
   NetworkState network = NetworkState::Offline;
   DisplayPage display_page = DisplayPage::Navigation;

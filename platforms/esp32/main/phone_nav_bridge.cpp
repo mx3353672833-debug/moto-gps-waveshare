@@ -670,6 +670,11 @@ void PhoneNavBridge::consume_navigation(
     }
 
     phone_snapshot.next_maneuver = {};
+    phone_snapshot.road_hints = input.road_hints;
+    if (phone_snapshot.guidance_lanes != input.lanes) {
+      ESP_LOGI(kTag, "received junction guidance: maneuver=%lu lanes=%u", static_cast<unsigned long>(input.maneuver_id), static_cast<unsigned>(input.lanes.size()));
+      phone_snapshot.guidance_lanes = input.lanes;
+    }
     if (phone_snapshot.has_next_maneuver) {
       phone_snapshot.next_maneuver.id = input.maneuver_id;
       phone_snapshot.next_maneuver.type = map_maneuver(input.maneuver);

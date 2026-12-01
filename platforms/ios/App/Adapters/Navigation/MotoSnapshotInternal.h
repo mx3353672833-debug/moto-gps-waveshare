@@ -32,6 +32,8 @@
 @property(nonatomic, readwrite, copy) NSString *instructionText;
 @property(nonatomic, readwrite) uint8_t roundaboutExit;
 @property(nonatomic, readwrite, copy) NSString *trafficName;
+@property(nonatomic, readwrite, copy, nullable) NSData *guidanceLanes;
+@property(nonatomic, readwrite, copy, nullable) NSData *roadHints;
 @property(nonatomic, readwrite) uint64_t nowMs;
 @property(nonatomic, readwrite) uint32_t routeGeneration;
 @end

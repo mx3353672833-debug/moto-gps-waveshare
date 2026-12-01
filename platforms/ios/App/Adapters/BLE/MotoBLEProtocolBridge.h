@@ -10,6 +10,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, copy) NSString *displayPageName;
 @property(nonatomic, copy) NSString *maneuverName;
 @property(nonatomic, copy) NSString *trafficName;
+@property(nonatomic, copy, nullable) NSData *guidanceLanes;
+@property(nonatomic, copy, nullable) NSData *roadHints;
 @property(nonatomic) BOOL hasDestination;
 @property(nonatomic) BOOL hasFix;
 @property(nonatomic) BOOL gnssStale;

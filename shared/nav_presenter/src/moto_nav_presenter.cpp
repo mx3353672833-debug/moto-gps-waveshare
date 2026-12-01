@@ -337,6 +337,8 @@ void NavPresenter::update(const NavSnapshot& snapshot) {
   ui_state_.remaining_distance_m =
       rounded_saturated<std::uint32_t>(snapshot.remaining_distance_m);
   ui_state_.remaining_time_s = snapshot.remaining_duration_s;
+  ui_state_.guidance_lane_count = snapshot.has_next_maneuver && snapshot.state == NavState::Navigating ? std::min(sizeof(ui_state_.guidance_lanes),snapshot.guidance_lanes.size()) : 0;
+  std::copy_n(snapshot.guidance_lanes.begin(),ui_state_.guidance_lane_count,ui_state_.guidance_lanes);
   ui_state_.route_progress_percent = progress_percent(snapshot);
   ui_state_.gps_accuracy_m =
       snapshot.has_usable_fix
@@ -364,6 +366,14 @@ void NavPresenter::update(const NavSnapshot& snapshot) {
     transform.zoom += 7.0F * eased;
   }
   project_route_view(snapshot, transform, ui_state_);
+  if (snapshot.state == NavState::Navigating && snapshot.road_hints.size() >= 3) {
+    const auto& hints = snapshot.road_hints;
+    ui_state_.facility_type = hints[0];
+    ui_state_.facility_distance_m = hints[1] | (hints[2] << 8);
+    if (hints.size() == 3U + ui_state_.route_point_count) {
+      std::copy(hints.begin() + 3, hints.end(), ui_state_.route_hints);
+    }
+  }
   project_road_context(snapshot, transform, ui_state_);
   project_building_context(snapshot, transform, ui_state_);
   ui_state_.road_name = road_name_.empty() ? nullptr : road_name_.c_str();

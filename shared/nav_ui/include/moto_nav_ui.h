@@ -118,6 +118,11 @@ typedef struct {
     uint32_t distance_to_maneuver_m;
     uint32_t remaining_distance_m;
     uint32_t remaining_time_s;
+    uint8_t guidance_lane_count;
+    uint8_t route_hints[MOTO_UI_ROUTE_POINT_CAPACITY];
+    uint8_t facility_type;
+    uint16_t facility_distance_m;
+    uint8_t guidance_lanes[8];
     uint8_t route_progress_percent;
     uint8_t gps_accuracy_m;
     uint8_t approach_percent;
@@ -149,6 +154,7 @@ typedef struct {
 } moto_ui_state_t;
 
 void moto_nav_ui_create(void);
+void moto_nav_ui_set_local_clock(int (*minutes_today)(void));
 /** Draw the monochrome power-on wordmark before the full UI is created. */
 void moto_nav_ui_show_boot_screen(void);
 /** Draw the final monochrome frame before the PMIC removes power. */

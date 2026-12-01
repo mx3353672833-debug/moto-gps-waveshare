@@ -1,5 +1,6 @@
 import Foundation
 import MotoNavigationCore
+import UIKit
 
 private struct DemoDrivePath: Sendable {
     let points: [WGS84Point]
@@ -62,12 +63,7 @@ final class DemoNavigationSession {
     fileprivate private(set) var routeRevision = 0
 
     func install(route: RoutePlan) {
-        let points: [WGS84Point]
-        if route.provider == "openstreetmap-demo-fallback" {
-            points = JinanDemoFixture.routeWGS84
-        } else {
-            points = route.polyline.map(ChinaCoordinateTransform.gcj02ToWGS84)
-        }
+        let points = route.polyline.map(ChinaCoordinateTransform.gcj02ToWGS84)
         guard let path = DemoDrivePath(points: points) else { return }
         drivePath = path
         routeRevision &+= 1
@@ -225,7 +221,7 @@ final class DemoNavigationRouteProvider: NavigationRouteProviding, @unchecked Se
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            let route = Self.fallbackRoute(
+            let route = try Self.fallbackRoute(
                 rerouted: request.isReroute,
                 generatedAtMs: UInt64(Date().timeIntervalSince1970 * 1_000)
             )
@@ -242,7 +238,7 @@ final class DemoNavigationRouteProvider: NavigationRouteProviding, @unchecked Se
         provider: String
     ) -> RoutePlan {
         RoutePlan(
-            routeID: rerouted ? JinanDemoFixture.reroutedRouteID : JinanDemoFixture.routeID,
+            routeID: rerouted ? "jinan-west-live-reroute" : "jinan-west-live",
             provider: provider,
             coordinateSystem: route.coordinateSystem,
             generatedAtMs: route.generatedAtMs,
@@ -254,25 +250,36 @@ final class DemoNavigationRouteProvider: NavigationRouteProviding, @unchecked Se
         )
     }
 
-    private static func fallbackRoute(rerouted: Bool, generatedAtMs: UInt64) -> RoutePlan {
-        let cumulative = cumulativeDistances(points: JinanDemoFixture.routeGCJ02)
+    private struct OfflineDrive: Decodable {
+        struct Turn: Decodable { let index: Int; let type: ManeuverType; let road: String }
+        let points: [[Double]]
+        let turns: [Turn]
+        let duration: Int
+    }
+
+    private static func fallbackRoute(rerouted: Bool, generatedAtMs: UInt64) throws -> RoutePlan {
+        guard let data = NSDataAsset(name: "JinanWestDrive")?.data else { throw CocoaError(.fileNoSuchFile) }
+        let drive = try JSONDecoder().decode(OfflineDrive.self, from: data)
+        guard drive.points.allSatisfy({ $0.count == 2 }), drive.turns.allSatisfy({ drive.points.indices.contains($0.index) }) else { throw CocoaError(.fileReadCorruptFile) }
+        let points = drive.points.map { ChinaCoordinateTransform.wgs84ToGCJ02(WGS84Point(longitudeDeg: $0[0], latitudeDeg: $0[1])) }
+        let cumulative = cumulativeDistances(points: points)
         let totalDistanceM = cumulative.last ?? 0
-        let maneuvers = JinanDemoFixture.maneuvers.map { fixture in
+        let maneuvers = drive.turns.enumerated().map { index, turn in
             RouteManeuver(
-                id: fixture.id,
-                type: fixture.type,
-                routeOffsetM: cumulative[fixture.routePointIndex],
-                roadName: fixture.roadName,
-                instruction: fixture.instruction
+                id: UInt32(index + 1),
+                type: turn.type,
+                routeOffsetM: cumulative[turn.index],
+                roadName: turn.road,
+                instruction: turn.type == .arrive ? "到达目的地" : turn.road
             )
         }
         return RoutePlan(
-            routeID: rerouted ? JinanDemoFixture.reroutedRouteID : JinanDemoFixture.routeID,
+            routeID: rerouted ? "jinan-west-offline-reroute" : "jinan-west-offline",
             provider: "openstreetmap-demo-fallback",
             generatedAtMs: generatedAtMs,
             totalDistanceM: totalDistanceM,
-            totalDurationS: JinanDemoFixture.fallbackDurationS,
-            polyline: JinanDemoFixture.routeGCJ02,
+            totalDurationS: drive.duration,
+            polyline: points,
             maneuvers: maneuvers,
             traffic: []
         )
@@ -334,7 +341,7 @@ enum ChinaCoordinateTransform {
         return candidate
     }
 
-    private static func wgs84ToGCJ02(_ point: WGS84Point) -> GCJ02Point {
+    static func wgs84ToGCJ02(_ point: WGS84Point) -> GCJ02Point {
         if point.longitudeDeg < 72.004 || point.longitudeDeg > 137.8347 ||
             point.latitudeDeg < 0.8293 || point.latitudeDeg > 55.8271
         {

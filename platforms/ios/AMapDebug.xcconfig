@@ -1,2 +1,3 @@
 #include "Pods/Target Support Files/Pods-MotoGPS/Pods-MotoGPS.debug.xcconfig"
 #include? "LocalKeys.xcconfig"
+AMAP_IOS_KEY[sdk=iphoneos*] = $(AMAP_DEV_TEST_KEY)

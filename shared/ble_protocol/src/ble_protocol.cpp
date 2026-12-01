@@ -321,6 +321,13 @@ Error validate(const NavigationSnapshot& value) {
       value.instruction.size() > kMaxInstructionBytes) {
     return Error::StringTooLong;
   }
+  if (((value.flags & NavigationHasLanes) != 0) != !value.lanes.empty() || value.lanes.size() > 8) return Error::OutOfRange;
+  if (((value.flags & NavigationHasRoadHints) != 0) != !value.road_hints.empty()) return Error::OutOfRange;
+  if (!value.road_hints.empty() && (value.road_hints.size() < 3 || value.road_hints.size() > 27 || value.road_hints[0] > 4)) return Error::OutOfRange;
+  for (auto lane : value.lanes) {
+    const unsigned background = lane & 7U, selected = lane >> 3U;
+    if (!background || (selected & ~background)) return Error::OutOfRange;
+  }
   return Error::None;
 }
 
@@ -533,6 +540,11 @@ BytesResult encode_payload(const T& value) {
     writer.u8(value.roundabout_exit);
     writer.string_u8(value.road_name);
     writer.string_u8(value.instruction);
+    if (!value.road_hints.empty()) {
+      writer.u8(static_cast<std::uint8_t>(value.road_hints.size()));
+      for (auto hint : value.road_hints) writer.u8(hint);
+    }
+    for (auto lane : value.lanes) writer.u8(lane);
   } else if constexpr (std::is_same_v<T, RouteGeometry>) {
     writer.u8(static_cast<std::uint8_t>(value.coordinate_system));
     writer.u32(value.route_token);
@@ -714,6 +726,14 @@ MessageResult decode_navigation_snapshot(ByteView payload) {
     value.roundabout_exit = reader.u8();
     value.road_name = reader.string_u8(kMaxRoadNameBytes);
     value.instruction = reader.string_u8(kMaxInstructionBytes);
+    if (value.flags & NavigationHasRoadHints) {
+      const unsigned count = reader.u8();
+      if (count < 3 || count > 27 || count > reader.remaining()) return {{}, Error::OutOfRange, reader.offset()};
+      for (unsigned index = 0; index < count; ++index) value.road_hints.push_back(reader.u8());
+    }
+    if ((value.flags & NavigationHasLanes) && reader.remaining() <= 8) {
+      while (reader.ok() && reader.remaining()) value.lanes.push_back(reader.u8());
+    }
     reader.require_end();
   }
   return decoded_result(std::move(value), reader);
@@ -1397,7 +1417,7 @@ bool NavigationSnapshot::operator==(
                   route_progress_m, total_distance_m, speed_deci_kph,
                   speed_limit_kph,
                   heading_cdeg, accuracy_dm, cross_track_dm,
-                  roundabout_exit, road_name, instruction) ==
+                  roundabout_exit, road_name, instruction, lanes, road_hints) ==
          std::tie(rhs.state, rhs.network, rhs.display_page, rhs.maneuver,
                   rhs.traffic, rhs.flags, rhs.route_token,
                   rhs.route_generation, rhs.maneuver_id,
@@ -1406,7 +1426,7 @@ bool NavigationSnapshot::operator==(
                   rhs.total_distance_m, rhs.speed_deci_kph,
                   rhs.speed_limit_kph,
                   rhs.heading_cdeg, rhs.accuracy_dm, rhs.cross_track_dm,
-                  rhs.roundabout_exit, rhs.road_name, rhs.instruction);
+                  rhs.roundabout_exit, rhs.road_name, rhs.instruction, rhs.lanes, rhs.road_hints);
 }
 
 bool GeoPointE6::operator==(const GeoPointE6& rhs) const noexcept {
