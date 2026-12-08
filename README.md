@@ -552,3 +552,11 @@ App 待机界面和 Web 状态页也提供可见署名入口。
    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=mx3353672833-debug/moto-gps-waveshare&type=Date" />
  </picture>
 </a>
+
+## App Store 上架众筹
+
+用免费 Apple 账号签名安装 Glimpse，需要每 7 天刷新一次签名。iPhone 版通过 Apple 审核并上架后，就可以直接从 App Store 安装和更新，省去每周重新签名的步骤。
+
+**筹款目标：99 美元，用于支付首年的 [Apple Developer Program 会员费](https://developer.apple.com/programs/enroll/)。** 达到目标后，将注册开发者账号并准备 App Store 审核材料。
+
+**赞助入口筹备中。** 想从 App Store 安装 Glimpse，欢迎在[上架讨论（#9）](https://github.com/mx3353672833-debug/moto-gps-waveshare/issues/9)留言或订阅进展。

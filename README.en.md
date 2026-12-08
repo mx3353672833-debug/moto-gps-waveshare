@@ -659,3 +659,11 @@ under the provider's terms.
    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=mx3353672833-debug/moto-gps-waveshare&type=Date" />
  </picture>
 </a>
+
+## App Store fundraiser
+
+If you sideload Glimpse with a free Apple account, you need to refresh the signature every seven days. Once Apple approves the iPhone app and it goes live, you can install and update it through the App Store without weekly re-signing.
+
+**Funding goal: US$99 for the first year of [Apple Developer Program membership](https://developer.apple.com/programs/enroll/).** Once we reach the goal, we’ll enroll in the program and prepare the app for review.
+
+**The fundraising page is in the works.** If you'd like to install Glimpse from the App Store, leave a comment or follow progress in the [App Store discussion (#9)](https://github.com/mx3353672833-debug/moto-gps-waveshare/issues/9).
