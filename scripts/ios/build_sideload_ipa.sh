@@ -9,14 +9,12 @@ derived_dir="$output_dir/DerivedData"
 staging_dir="$(mktemp -d)"
 trap 'rm -rf "$staging_dir"' EXIT
 xcodegen generate --spec "$repo_root/platforms/ios/project.yml"
-project=(-project "$repo_root/platforms/ios/MotoGPS.xcodeproj")
-amap_settings=()
+build=(xcodebuild -project "$repo_root/platforms/ios/MotoGPS.xcodeproj")
 if [[ -n "${AMAP_IOS_KEY:-}" ]]; then
   pod install --deployment --project-directory="$repo_root/platforms/ios"
-  project=(-workspace "$repo_root/platforms/ios/MotoGPS.xcworkspace")
-  amap_settings=(AMAP_IOS_KEY="$AMAP_IOS_KEY")
+  build=(xcodebuild -workspace "$repo_root/platforms/ios/MotoGPS.xcworkspace" AMAP_IOS_KEY="$AMAP_IOS_KEY")
 fi
-xcodebuild "${project[@]}" "${amap_settings[@]}" \
+"${build[@]}" \
   -scheme MotoGPS -configuration Release -destination 'generic/platform=iOS' \
   -derivedDataPath "$derived_dir" \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= build

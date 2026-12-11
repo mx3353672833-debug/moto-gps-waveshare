@@ -34,6 +34,7 @@ class AmapPlanner(
     private var info: NaviInfo? = null
     private var location: AMapNaviLocation? = null
     private var generation = 1L
+    private var arrived = false
     private var instruction = ""
     private var lanes: List<Int> = emptyList()
     private var cameras: List<AMapNaviCameraInfo> = emptyList()
@@ -85,7 +86,7 @@ class AmapPlanner(
         publishPosition()
     }
 
-    private fun publishPosition(arrived: Boolean = false) {
+    private fun publishPosition() {
         val current = location ?: return
         val fix = current.coord ?: return
         val path = session?.naviPath ?: return
@@ -243,13 +244,17 @@ class AmapPlanner(
     override fun onGetNavigationText(text: String?) { instruction = text.orEmpty() }
     override fun onCalculateRouteSuccess(ids: IntArray?) {
         generation++
+        arrived = false
         info = null
         lanes = emptyList()
         cameras = emptyList()
     }
     override fun onInitNaviFailure() = failure("高德导航初始化失败")
     override fun onCalculateRouteFailure(code: Int) = failure("高德算路失败（$code）")
-    override fun onArriveDestination(emulator: Boolean) = publishPosition(arrived = true)
+    override fun onArriveDestination(emulator: Boolean) {
+        arrived = true
+        publishPosition()
+    }
     override fun onStopSpeaking() {}
     override fun onReCalculateRoute(type: Int) {}
     override fun onStrategyChanged(type: Int) {}
