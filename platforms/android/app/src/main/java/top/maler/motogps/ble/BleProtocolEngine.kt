@@ -65,6 +65,7 @@ class BleProtocolEngine(
     private var handshake: BleHandshakeGate? = null
     private var sessionId = 0L
     private var peerCapabilities = 0L
+    private val supportsRoadDetails get() = peerCapabilities and BleHandshakeGate.CAPABILITY_ROAD_DETAILS != 0L
     var displayPageOrder = 57
     val supportsSettings get() = peerCapabilities and (1L shl 11) != 0L
     private var settings = 70 to 2257
@@ -484,7 +485,7 @@ class BleProtocolEngine(
                 encodeGeometry = { codec.encodeRouteGeometry(state) },
                 encodeSnapshot = {
                     codec.encodeNavigationSnapshot(
-                        BleNavigationSnapshotInput.from(state, BleProtocolCodec.routeToken(state.routeId)),
+                        BleNavigationSnapshotInput.from(state, BleProtocolCodec.routeToken(state.routeId), supportsRoadDetails),
                     )
                 },
             )
@@ -517,7 +518,7 @@ class BleProtocolEngine(
         if (!protocolReady || peerCapabilities and BleHandshakeGate.CAPABILITY_MAP_SCENE == 0L) return
         if (!mapSceneDelivery.shouldSend(scene.revision, outbound.size)) return
         try {
-            val frames = codec.encodeMapScene(scene.input)
+            val frames = codec.encodeMapScene(scene.input, supportsRoadDetails)
             mapSceneDelivery.queued(scene.revision, codec.lastEncodedSequence)
             mapSceneFinalFrame = frames.lastOrNull()
             send(frames)

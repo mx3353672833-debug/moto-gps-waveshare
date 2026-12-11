@@ -34,10 +34,13 @@ data class BleNavigationSnapshotInput(
     val roundaboutExit: Int = 0,
     val roadName: String = "",
     val instructionText: String = "",
+    val hasNextManeuver: Boolean = false,
+    val guidanceLanes: List<Int> = emptyList(),
+    val roadHints: List<Int> = emptyList(),
 ) {
     companion object {
         /** Unit conversions identical to ESP32BLECentral.makeSnapshotInput on iOS. */
-        fun from(state: NavCoreSnapshot, routeToken: Long): BleNavigationSnapshotInput {
+        fun from(state: NavCoreSnapshot, routeToken: Long, withRoadDetails: Boolean = false): BleNavigationSnapshotInput {
             val heading = state.headingDeg
             val headingCdeg = if (heading.isFinite()) {
                 val normalized = (heading % 360) + if (heading < 0) 360 else 0
@@ -74,6 +77,9 @@ data class BleNavigationSnapshotInput(
                 roundaboutExit = state.roundaboutExit,
                 roadName = state.roadName,
                 instructionText = state.instructionText,
+                hasNextManeuver = state.hasNextManeuver,
+                guidanceLanes = if (withRoadDetails) state.guidanceLanes else emptyList(),
+                roadHints = if (withRoadDetails) state.roadHints else emptyList(),
             )
         }
 
@@ -100,7 +106,13 @@ data class BleMediaStateInput(
 
 data class BleMapPoint(val latitudeE6: Int, val longitudeE6: Int)
 
-data class BleMapShape(val className: String, val points: List<BleMapPoint>)
+data class BleMapShape(
+    val className: String,
+    val points: List<BleMapPoint>,
+    val name: String = "",
+    val forwardLanes: String = "",
+    val backwardLanes: String = "",
+)
 
 data class BleMapSceneInput(
     val sceneRevision: Long,
@@ -254,6 +266,7 @@ class BleProtocolCodec(maximumFrameSize: Int) : AutoCloseable {
         return frames(
             MotoNative.bleEncodeNavigationSnapshot(
                 liveHandle(), names, flags, numbers, input.roadName.utf8(), input.instructionText.utf8(),
+                input.guidanceLanes.map(Int::toByte).toByteArray(), input.roadHints.map(Int::toByte).toByteArray(),
             ),
         )
     }
@@ -262,6 +275,7 @@ class BleProtocolCodec(maximumFrameSize: Int) : AutoCloseable {
         val (names, flags, numbers) = snapshotArguments(input)
         return MotoNative.bleEncodeNavigationPayload(
             liveHandle(), names, flags, numbers, input.roadName.utf8(), input.instructionText.utf8(),
+            input.guidanceLanes.map(Int::toByte).toByteArray(), input.roadHints.map(Int::toByte).toByteArray(),
         ) ?: throw BleProtocolException(MotoNative.bleLastError(liveHandle()))
     }
 
@@ -305,23 +319,25 @@ class BleProtocolCodec(maximumFrameSize: Int) : AutoCloseable {
         ),
     )
 
-    fun encodeMapScene(input: BleMapSceneInput): List<ByteArray> {
+    fun encodeMapScene(input: BleMapSceneInput, withRoadDetails: Boolean = false): List<ByteArray> {
         val roads = shapeArguments(input.roads)
         val buildings = shapeArguments(input.buildings)
         return frames(
             MotoNative.bleEncodeMapScene(
                 liveHandle(), input.sceneRevision, input.originLatitudeE6, input.originLongitudeE6, input.radiusM,
                 roads.first, roads.second, roads.third, buildings.first, buildings.second, buildings.third,
+                roadDetails(input.roads, withRoadDetails),
             ),
         )
     }
 
-    fun encodeMapScenePayload(input: BleMapSceneInput): ByteArray {
+    fun encodeMapScenePayload(input: BleMapSceneInput, withRoadDetails: Boolean = false): ByteArray {
         val roads = shapeArguments(input.roads)
         val buildings = shapeArguments(input.buildings)
         return MotoNative.bleEncodeMapScenePayload(
             liveHandle(), input.sceneRevision, input.originLatitudeE6, input.originLongitudeE6, input.radiusM,
             roads.first, roads.second, roads.third, buildings.first, buildings.second, buildings.third,
+            roadDetails(input.roads, withRoadDetails),
         ) ?: throw BleProtocolException(MotoNative.bleLastError(liveHandle()))
     }
 
@@ -361,6 +377,11 @@ class BleProtocolCodec(maximumFrameSize: Int) : AutoCloseable {
     private fun frames(value: Array<ByteArray>?): List<ByteArray> =
         value?.toList() ?: throw BleProtocolException(MotoNative.bleLastError(liveHandle()))
 
+    private fun roadDetails(roads: List<BleMapShape>, enabled: Boolean): Array<ByteArray> =
+        if (enabled) roads.flatMap { road ->
+            listOf(road.name.utf8(), road.forwardLanes.utf8(), road.backwardLanes.utf8())
+        }.toTypedArray() else emptyArray()
+
     private fun snapshotArguments(input: BleNavigationSnapshotInput) = Triple(
         arrayOf(
             input.stateName.utf8(),
@@ -377,6 +398,7 @@ class BleProtocolCodec(maximumFrameSize: Int) : AutoCloseable {
             input.routeRequestInFlight,
             input.trafficRequestInFlight,
             input.hasRouteView,
+            input.hasNextManeuver,
         ),
         longArrayOf(
             input.routeToken,

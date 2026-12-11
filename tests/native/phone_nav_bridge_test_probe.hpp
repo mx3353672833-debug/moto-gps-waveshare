@@ -3,6 +3,7 @@
 #include <vector>
 
 #include <string>
+#include <vector>
 
 #include "moto_nav_ui.h"
 
@@ -28,6 +29,7 @@ int phone_nav_bridge_apply_count();
 int phone_nav_bridge_board_lock_count();
 void phone_nav_bridge_set_board_lock_available(bool available);
 std::string phone_nav_bridge_last_road_name();
+std::vector<uint8_t> phone_nav_bridge_last_lanes();
 uint16_t phone_nav_bridge_last_heading_deg();
 uint8_t phone_nav_bridge_last_route_point_count();
 uint8_t phone_nav_bridge_last_road_point_count();

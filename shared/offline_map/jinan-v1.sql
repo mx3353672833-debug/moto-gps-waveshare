@@ -19,6 +19,9 @@ INSERT INTO metadata(key, value) VALUES
     ('attribution_url', 'https://www.openstreetmap.org/copyright');
 
 CREATE TABLE roads (
+    name TEXT,
+    forward_lanes TEXT,
+    backward_lanes TEXT,
     id INTEGER PRIMARY KEY,
     osm_way_id INTEGER,
     class INTEGER NOT NULL CHECK (class BETWEEN 0 AND 5),

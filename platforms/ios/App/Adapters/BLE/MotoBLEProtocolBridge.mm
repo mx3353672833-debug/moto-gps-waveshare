@@ -88,6 +88,8 @@ moto::ble::TrafficLevel TrafficFromName(NSString *name) {
   return moto::ble::TrafficLevel::Unknown;
 }
 
+std::string Utf8Prefix(NSString *value, std::size_t maximum_bytes);
+
 moto::ble::NavigationSnapshot SnapshotFromInput(
     MotoBLENavigationSnapshotInput *input) {
   moto::ble::NavigationSnapshot snapshot;
@@ -96,6 +98,16 @@ moto::ble::NavigationSnapshot SnapshotFromInput(
   snapshot.display_page = DisplayPageFromName(input.displayPageName);
   snapshot.maneuver = ManeuverFromName(input.maneuverName);
   snapshot.traffic = TrafficFromName(input.trafficName);
+  if (input.roadHints.length >= 3 && input.roadHints.length <= 29) {
+    const auto *bytes = static_cast<const uint8_t *>(input.roadHints.bytes);
+    snapshot.road_hints.assign(bytes, bytes + input.roadHints.length);
+    snapshot.flags |= moto::ble::NavigationHasRoadHints;
+  }
+  if (input.guidanceLanes.length && input.guidanceLanes.length <= 8) {
+    const auto *bytes = static_cast<const uint8_t *>(input.guidanceLanes.bytes);
+    snapshot.lanes.assign(bytes, bytes + input.guidanceLanes.length);
+    snapshot.flags |= moto::ble::NavigationHasLanes;
+  }
   if (input.hasDestination) {
     snapshot.flags |= moto::ble::NavigationHasDestination;
   }
@@ -109,8 +121,7 @@ moto::ble::NavigationSnapshot SnapshotFromInput(
     snapshot.flags |= moto::ble::NavigationTrafficRequestInFlight;
   }
   if (input.hasRouteView) snapshot.flags |= moto::ble::NavigationHasRouteView;
-  if (input.maneuverName.length > 0 &&
-      ![input.maneuverName isEqualToString:@"unknown"]) {
+  if (input.hasNextManeuver) {
     snapshot.flags |= moto::ble::NavigationHasNextManeuver;
   }
   snapshot.route_token = input.routeToken;
@@ -127,8 +138,8 @@ moto::ble::NavigationSnapshot SnapshotFromInput(
   snapshot.accuracy_dm = input.accuracyDecimeters;
   snapshot.cross_track_dm = input.crossTrackDecimeters;
   snapshot.roundabout_exit = input.roundaboutExit;
-  snapshot.road_name = input.roadName.UTF8String ?: "";
-  snapshot.instruction = input.instructionText.UTF8String ?: "";
+  snapshot.road_name = Utf8Prefix(input.roadName, moto::ble::kMaxRoadNameBytes);
+  snapshot.instruction = Utf8Prefix(input.instructionText, moto::ble::kMaxInstructionBytes);
   return snapshot;
 }
 
@@ -199,6 +210,9 @@ moto::ble::MapScene MapSceneFromInput(MotoBLEMapSceneInput *input) {
   for (MotoBLEMapRoadInput *source in input.roads) {
     moto::ble::MapRoadPolyline road;
     road.road_class = MapRoadClassFromName(source.className);
+    road.name = source.roadName.UTF8String ?: "";
+    road.forward_lanes = source.forwardLanes.UTF8String ?: "";
+    road.backward_lanes = source.backwardLanes.UTF8String ?: "";
     road.points.reserve(source.points.count);
     for (MotoBLEMapPointInput *point in source.points) {
       road.points.push_back({point.latitudeE6, point.longitudeE6});

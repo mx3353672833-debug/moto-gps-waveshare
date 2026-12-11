@@ -27,6 +27,21 @@ struct ContentView: View {
                 }
         }
         .tint(Moto.ink)
+        .alert("使用高德演示导航？", isPresented: $model.showSDKConsent) {
+            Button("同意并开始") { model.acceptSDKDemo() }
+            Button("播放离线路线") { model.startReplayDemo() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("高德会使用固定起终点和运行所需的设备信息。你可以在“隐私与数据”查看高德隐私政策。")
+        }
+        .alert("高德导航启动失败", isPresented: Binding(
+            get: { model.amapFailure != nil },
+            set: { if !$0 { model.amapFailure = nil } }
+        )) {
+            Button("确定", role: .cancel) {}
+        } message: {
+            Text(model.amapFailure ?? "")
+        }
         .onChange(of: model.destinationQuery) { _, _ in model.destinationQueryDidChange() }
         .sheet(item: $sheet) { sheet in
             switch sheet {

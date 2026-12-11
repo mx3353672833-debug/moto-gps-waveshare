@@ -228,7 +228,7 @@ void test_heading_up_route_projection_keeps_rider_fixed() {
   CHECK(state.route_point_count == 2);
   constexpr int rider_x = MOTO_UI_CANVAS_WIDTH / 2;
   constexpr int rider_y =
-      (196 * MOTO_UI_CANVAS_HEIGHT + 180) / 360;
+      (290 * MOTO_UI_CANVAS_HEIGHT + 180) / 360;
   CHECK(state.route_points[0].x == rider_x);
   CHECK(state.route_points[0].y == rider_y);
   // Facing east means an eastbound route is drawn straight ahead/up while
@@ -254,7 +254,7 @@ void test_non_finite_heading_keeps_map_projection_finite() {
   CHECK(state.route_point_count == 2);
   constexpr int rider_x = MOTO_UI_CANVAS_WIDTH / 2;
   constexpr int rider_y =
-      (196 * MOTO_UI_CANVAS_HEIGHT + 180) / 360;
+      (290 * MOTO_UI_CANVAS_HEIGHT + 180) / 360;
   CHECK(state.route_points[0].x == rider_x);
   CHECK(state.route_points[0].y == rider_y);
 }
@@ -407,6 +407,30 @@ void test_map_scale_does_not_jump_at_maneuver_distance_thresholds() {
   }
 }
 
+void test_approach_keeps_route_aligned() {
+  NavSnapshot snapshot;
+  snapshot.has_next_maneuver = snapshot.has_route_view = snapshot.has_road_context = true;
+  snapshot.route_view_origin = {36.67, 117.13};
+  snapshot.route_view_point_count = snapshot.road_context_point_count = 2;
+  snapshot.route_view_points[0] = snapshot.road_context_points[0] = snapshot.route_view_origin;
+  snapshot.route_view_points[1] = snapshot.road_context_points[1] = {36.671, 117.131};
+  snapshot.road_context_polyline_count = 1;
+  snapshot.road_context_polylines[0] = {0, 2};
+  NavPresenter presenter;
+  int previous = -1;
+  for (const int distance : {280, 240, 140, 40, 10}) {
+    snapshot.distance_to_next_maneuver_m = distance;
+    presenter.update(snapshot);
+    const auto& state = presenter.ui_state();
+    CHECK(state.approach_percent == (distance >= 240 ? 0 : distance <= 40 ? 100 : 50));
+    CHECK(state.route_point_count == 2 && state.road_point_count == 2);
+    CHECK(state.route_points[1].x == state.road_points[1].x);
+    CHECK(state.route_points[1].y == state.road_points[1].y);
+    CHECK(state.route_points[1].x >= previous);
+    previous = state.route_points[1].x;
+  }
+}
+
 void test_missing_or_incomplete_geometry_stays_empty() {
   NavPresenter presenter;
   NavSnapshot snapshot;
@@ -492,6 +516,7 @@ int main() {
   test_map_scene_classes_buildings_and_capacity_share_route_transform();
   test_map_scale_does_not_jump_at_maneuver_distance_thresholds();
   test_missing_or_incomplete_geometry_stays_empty();
+  test_approach_keeps_route_aligned();
   test_presenter_owns_road_name_storage();
 #ifdef MOTO_NAV_UI_TEST_STUB
   test_apply_to_lvgl_uses_last_owned_state();

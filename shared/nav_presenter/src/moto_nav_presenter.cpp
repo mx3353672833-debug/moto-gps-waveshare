@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <cstdint>
 #include <limits>
 
@@ -14,7 +15,7 @@ constexpr double kLegacyCanvasSize = 360.0;
 constexpr double kUiScale =
     static_cast<double>(MOTO_UI_CANVAS_WIDTH) / kLegacyCanvasSize;
 constexpr double kVehicleX = MOTO_UI_CANVAS_WIDTH / 2.0;
-constexpr double kVehicleY = 196.0 * kUiScale;
+constexpr double kVehicleY = 290.0 * kUiScale;
 // A navigation minimap is a spatial frame of reference, so it must not jump
 // between zoom levels as a maneuver counter crosses an arbitrary threshold.
 // This fixed street-scale view shows roughly 400 m ahead on the 466 px round
@@ -153,6 +154,7 @@ struct MapTransform {
   double longitude_pixels_per_degree = 1.0;
   float sin_heading = 0.0F;
   float cos_heading = 1.0F;
+  float zoom = 1.0F;
 };
 
 MapTransform map_transform(const NavSnapshot& snapshot) {
@@ -184,12 +186,11 @@ moto_ui_point_t project_map_point(const Gcj02Point& point,
 
   // Heading-up transform: the rider remains fixed and every real street
   // translates/rotates together under it, as on an automotive minimap.
-  const float right = east * transform.cos_heading -
-                       north * transform.sin_heading;
-  const float forward = east * transform.sin_heading +
-                         north * transform.cos_heading;
-  const float x = static_cast<float>(kVehicleX) + right;
-  const float y = static_cast<float>(kVehicleY) - forward;
+  const float right = (east * transform.cos_heading - north * transform.sin_heading) * transform.zoom;
+  const float forward = (east * transform.sin_heading + north * transform.cos_heading) * transform.zoom;
+  const float depth = std::max(0.45F, 1.0F + forward / static_cast<float>(230 * kUiScale));
+  const float x = static_cast<float>(kVehicleX) + right / depth;
+  const float y = static_cast<float>(kVehicleY) - forward / depth;
   return {
       static_cast<std::int16_t>(
           std::clamp(std::lround(x), -2'000L, 2'000L)),
@@ -250,6 +251,10 @@ void project_road_context(const NavSnapshot& snapshot,
         static_cast<std::uint8_t>(count),
         static_cast<std::uint8_t>(span.road_class),
     };
+    auto& detail = output.road_polylines[accepted_polylines];
+    std::memcpy(detail.name, span.name, sizeof(detail.name));
+    std::memcpy(detail.forward_lanes, span.forward_lanes, sizeof(detail.forward_lanes));
+    std::memcpy(detail.backward_lanes, span.backward_lanes, sizeof(detail.backward_lanes));
     ++accepted_polylines;
   }
   output.road_point_count = static_cast<std::uint8_t>(point_count);
@@ -333,6 +338,9 @@ void NavPresenter::update(const NavSnapshot& snapshot) {
   ui_state_.remaining_distance_m =
       rounded_saturated<std::uint32_t>(snapshot.remaining_distance_m);
   ui_state_.remaining_time_s = snapshot.remaining_duration_s;
+  ui_state_.has_maneuver_distance = snapshot.has_next_maneuver;
+  ui_state_.guidance_lane_count = snapshot.state == NavState::Navigating ? std::min(sizeof(ui_state_.guidance_lanes),snapshot.guidance_lanes.size()) : 0;
+  std::copy_n(snapshot.guidance_lanes.begin(),ui_state_.guidance_lane_count,ui_state_.guidance_lanes);
   ui_state_.route_progress_percent = progress_percent(snapshot);
   ui_state_.gps_accuracy_m =
       snapshot.has_usable_fix
@@ -366,7 +374,35 @@ void NavPresenter::update(const NavSnapshot& snapshot) {
   }
   ui_state_.moving_fix = snapshot.has_usable_fix && !snapshot.gnss_stale &&
                          ui_state_.speed_kph >= 6;
+  if (snapshot.has_next_maneuver && snapshot.has_route_view &&
+      std::isfinite(snapshot.distance_to_next_maneuver_m)) {
+    const auto progress = std::clamp((240.0 - snapshot.distance_to_next_maneuver_m) / 200.0, 0.0, 1.0);
+    ui_state_.approach_percent = static_cast<std::uint8_t>(std::lround(100.0 * progress));
+  }
   project_route_view(snapshot, transform, ui_state_);
+  if (snapshot.state == NavState::Navigating && snapshot.road_hints.size() >= 3) {
+    const auto& hints = snapshot.road_hints;
+    const bool has_limit = (hints[0] & 0x80) != 0;
+    ui_state_.facility_type = hints[0] & 127;
+    ui_state_.facility_distance_m = hints[1] | (hints[2] << 8);
+    if (hints.size() == (has_limit ? 5U : 3U) + ui_state_.route_point_count) {
+      std::copy_n(hints.begin() + 3, ui_state_.route_point_count, ui_state_.route_hints);
+      double meters = 0;
+      for (unsigned index = 1; index < ui_state_.route_point_count; ++index) {
+        const auto& prev = snapshot.route_view_points[index-1];
+        const auto& point = snapshot.route_view_points[index];
+        meters += 111200 * std::hypot(point.latitude_deg-prev.latitude_deg,(point.longitude_deg-prev.longitude_deg)*std::cos(radians(prev.latitude_deg)));
+        if (meters > 200) break;
+        if (!(ui_state_.route_hints[index] & 0xe8)) continue;
+        if (!ui_state_.nearby_camera_index) ui_state_.nearby_camera_index = index;
+        if (has_limit && hints[hints.size()-2] == index) {
+          ui_state_.nearby_camera_index = index;
+          ui_state_.camera_limit_kph = hints.back();
+          break;
+        }
+      }
+    }
+  }
   project_road_context(snapshot, transform, ui_state_);
   project_building_context(snapshot, transform, ui_state_);
   ui_state_.road_name = road_name_.empty() ? nullptr : road_name_.c_str();

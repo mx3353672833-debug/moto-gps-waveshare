@@ -329,11 +329,17 @@ void test_crc_and_sequence_primitives() {
 }
 
 void test_all_message_round_trips() {
+  auto guided = navigation_fixture();
+  guided.flags |= NavigationHasLanes;
+  guided.lanes = {1, 2, 36, 38, 133, 181};
+  guided.flags |= NavigationHasRoadHints;
+  guided.road_hints = {0x82,100,0,0,35,74,1,60};
   const std::vector<Message> messages = {
       Message{connection_fixture()},
       Message{heartbeat_fixture()},
       Message{ack_fixture()},
       Message{navigation_fixture()},
+      Message{guided},
       Message{geometry_fixture()},
       Message{traffic_fixture()},
       Message{media_fixture()},
@@ -414,6 +420,16 @@ void test_fragmentation_and_reassembly() {
 }
 
 void test_full_map_scene_budget_and_reassembly() {
+  auto detailed = full_map_scene_fixture();
+  for (auto& road : detailed.roads) {
+    road.name = std::string(39, 'A');
+    road.forward_lanes = "00001246";
+    road.backward_lanes = "64210000";
+  }
+  const auto encoded_details = encode_or_fail(Message{detailed});
+  CHECK(encoded_details.size() <= kDefaultMaxMessageSize);
+  const auto details_result = decode_message(MessageType::MapScene, ByteView(encoded_details));
+  CHECK(details_result.ok() && details_result.value == Message{detailed});
   const Message original{full_map_scene_fixture()};
   const Bytes payload = encode_or_fail(original);
   CHECK(payload.size() <= kDefaultMaxMessageSize);
