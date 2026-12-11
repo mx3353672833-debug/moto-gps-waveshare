@@ -213,9 +213,6 @@ struct InMemoryOfflineMapSceneIndex: OfflineMapSceneQuerying {
                 }
             }
             .sorted {
-                let nearFirst = $0.distanceM < 100
-                let nearSecond = $1.distanceM < 100
-                if nearFirst != nearSecond { return nearFirst }
                 if $0.importance != $1.importance { return $0.importance < $1.importance }
                 if $0.distanceM != $1.distanceM { return $0.distanceM < $1.distanceM }
                 return ($0.road.osmWayID ?? .max) < ($1.road.osmWayID ?? .max)
@@ -337,8 +334,9 @@ struct InMemoryOfflineMapSceneIndex: OfflineMapSceneQuerying {
             guard clipped.points.count > 24 else { return [clipped] }
             return stride(from: 0, to: clipped.points.count - 1, by: 23).map { start in
                 let end = min(start + 24, clipped.points.count)
-                return OfflineMapRoad(osmWayID: clipped.osmWayID, roadClass: clipped.roadClass,
-                                      points: Array(clipped.points[start ..< end]))
+                return OfflineMapRoad(name: clipped.name, forwardLanes: clipped.forwardLanes,
+                                      backwardLanes: clipped.backwardLanes, osmWayID: clipped.osmWayID,
+                                      roadClass: clipped.roadClass, points: Array(clipped.points[start ..< end]))
             }
         }
     }
