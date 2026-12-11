@@ -44,6 +44,7 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: Glimpse
+        MotoAMapKey: $(AMAP_IOS_KEY)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false

@@ -179,7 +179,7 @@ class AppModel(private val context: Context) {
         bluetooth.onDeviceCommand = { command ->
             when (command.kind) {
                 0 -> runtime?.let { if (it.selectDisplayPage(command.page)) BleCommandDisposition.ACCEPTED else BleCommandDisposition.UNSUPPORTED }
-                    ?: BleCommandDisposition.INVALID_STATE
+                    ?: selectSdkDisplayPage(command.page)
                 20,21 -> {
                     val focus = if(command.kind == 20) top.maler.motogps.map.OfflineMapPointE6(command.browseLatE6,command.browseLonE6) else null
                     if(surroundingMap.setBrowseFocus(focus)) BleCommandDisposition.ACCEPTED else BleCommandDisposition.INVALID_STATE
@@ -625,6 +625,14 @@ class AppModel(private val context: Context) {
 
     fun toggleDeviceConnection() = bluetooth.toggleConnection()
 
+    fun publishSdkNavigation(snapshot: NavCoreSnapshot) {
+        scope.launch {
+            if (runtime != null) return@launch
+            receiveNavigation(snapshot.copy(displayPageName = navigation.displayPageName))
+            if (snapshot.stateName == "idle") surroundingMap.reset()
+        }
+    }
+
     fun forgetDevice() {
         bluetooth.disconnect()
         bluetooth.forgetKnownDevice()
@@ -639,15 +647,32 @@ class AppModel(private val context: Context) {
     private fun bind(runtime: SharedNavigationRuntime) {
         runtime.onSnapshot = { snapshot ->
             if (this.runtime === runtime || this.runtime == null) {
-                navigation = snapshot
-                if (snapshot.stateName == "navigating" || snapshot.stateName == "arrived") navigationFailure = null
-                bluetooth.sendNavigationSnapshot(snapshot)
-                if (snapshot.hasRouteView) {
-                    surroundingMap.update(snapshot.routeViewOriginLatitudeDeg, snapshot.routeViewOriginLongitudeDeg)
-                }
+                receiveNavigation(snapshot)
             }
         }
         runtime.onFailure = { message -> if (this.runtime === runtime) navigationFailure = message }
+    }
+
+    private fun selectSdkDisplayPage(page: Int): BleCommandDisposition {
+        if (navigation.stateName !in setOf("navigating", "arrived")) return BleCommandDisposition.INVALID_STATE
+        val name = when (page) {
+            0 -> "navigation"
+            1 -> "speed"
+            2 -> "compass"
+            3 -> "music"
+            else -> return BleCommandDisposition.UNSUPPORTED
+        }
+        receiveNavigation(navigation.copy(displayPageName = name))
+        return BleCommandDisposition.ACCEPTED
+    }
+
+    private fun receiveNavigation(snapshot: NavCoreSnapshot) {
+        navigation = snapshot
+        if (snapshot.stateName == "navigating" || snapshot.stateName == "arrived") navigationFailure = null
+        bluetooth.sendNavigationSnapshot(snapshot)
+        if (snapshot.hasRouteView) {
+            surroundingMap.update(snapshot.routeViewOriginLatitudeDeg, snapshot.routeViewOriginLongitudeDeg)
+        }
     }
 
     // ------------------------------------------------------------- recent places

@@ -39,6 +39,9 @@ struct RoadContextPolylineSpan {
   std::uint8_t first_point_index = 0;
   std::uint8_t point_count = 0;
   RoadContextClass road_class = RoadContextClass::Residential;
+  char name[40]{};
+  char forward_lanes[9]{};
+  char backward_lanes[9]{};
 };
 
 struct BuildingContextFootprintSpan {
@@ -61,6 +64,8 @@ struct NavCoreConfig {
 };
 
 struct NavSnapshot {
+  std::vector<std::uint8_t> guidance_lanes;
+  std::vector<std::uint8_t> road_hints;
   NavState state = NavState::Idle;
   NetworkState network = NetworkState::Offline;
   DisplayPage display_page = DisplayPage::Navigation;

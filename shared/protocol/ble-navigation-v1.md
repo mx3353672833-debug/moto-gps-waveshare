@@ -184,7 +184,7 @@ u16 heartbeat_interval_ms  >=250
 
 能力位：bit0 navigation、bit1 route geometry、bit2 traffic、bit3 media state、
 bit4 touch commands、bit5 music commands、bit6 command ACK、bit7 map scene、
-bit8 display page layout、bit9 map browse、bit10 action camera。
+bit8 display page layout、bit9 map browse、bit10 action camera、bit16 道路详情。
 
 ### 6.2 Heartbeat (`0x02`, 固定 11 字节)
 
@@ -259,6 +259,10 @@ u8[] instruction          UTF-8，无 NUL
 | 5 | RouteRequestInFlight | `route_request_in_flight` |
 | 6 | TrafficRequestInFlight | `traffic_request_in_flight` |
 | 7 | HasRouteView | 可使用匹配的已提交 RouteGeometry |
+| 8 | HasLanes | 路口推荐车道 |
+| 9 | HasRoadHints | 路线的分段路况及道路事件 |
+
+设备声明道路详情能力时，手机可在原字段后附加道路提示和路口车道。置 bit9 时，先发一个长度字节，再发设施类型与距离（3 字节）、每个路线点一字节的路况与事件，以及可选的限速点索引和限速值。置 bit8 时，剩余 1 至 8 字节各表示一条车道，从左到右排列。
 
 `route_token` 是完整 UTF-8 `RouteBundle::route_id` 的 FNV-1a 32-bit：offset basis
 `2166136261`，逐字节 xor 后乘 `16777619`，自然按 uint32 溢出；若结果为 0 则改为
@@ -363,6 +367,10 @@ u8  building_count          0..16
 repeat road_count:
   u8 road_class             0 motorway, 1 primary, 2 secondary,
                             3 residential, 4 service, 5 other
+  if road_class & 0x80:     仅在设备声明 CapabilityRoadDetails (1<<16) 时发送
+    string_u8 name          UTF-8，最多 39 字节
+    string_u8 forward_lanes 顺折线方向，从行驶者左到右，最多 8 位
+    string_u8 backward_lanes 逆折线方向，按同样的驾驶视角排列
   u8 point_count            2..255；全帧道路点合计 <=192
   repeat point_count:
     svarint lat_delta_e6     相对 view_origin
@@ -375,6 +383,8 @@ repeat building_count:
     svarint lat_delta_e6     相对 view_origin
     svarint lon_delta_e6
 ```
+
+每个车道用一个 ASCII 数字编码，左转为 1、直行为 2、右转为 4，可按位组合。0 表示该车道转向未知，空串表示该方向无详情。
 
 建筑最后一点不得重复第一点，闭合边由渲染器补上。所有点必须在 origin 的经纬各
 `±100000 E6` 安全界内；App 仍应按 `radius_m` 做实际圆/矩形裁剪。完整 payload

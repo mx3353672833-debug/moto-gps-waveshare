@@ -625,7 +625,8 @@ void BleNavTransport::send_connection_status(
                         moto::ble::CapabilityActionCamera |
                         moto::ble::CapabilityDisplaySettings |
                         moto::ble::CapabilityMediaArtwork |
-                        moto::ble::CapabilityCameraPreRecording;
+                        moto::ble::CapabilityCameraPreRecording |
+                        moto::ble::CapabilityRoadDetails;
   status.session_id = session_id;
   status.max_frame_size =
       static_cast<std::uint16_t>(negotiated_frame_size());

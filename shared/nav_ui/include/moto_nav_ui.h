@@ -84,6 +84,9 @@ typedef struct {
     uint8_t first_point_index;
     uint8_t point_count;
     uint8_t road_class;
+    char name[40];
+    char forward_lanes[9];
+    char backward_lanes[9];
 } moto_ui_polyline_span_t;
 
 typedef struct {
@@ -157,10 +160,19 @@ typedef struct {
     moto_maneuver_t maneuver;
     moto_traffic_t traffic;
     uint32_t distance_to_maneuver_m;
+    uint8_t has_maneuver_distance;
     uint32_t remaining_distance_m;
     uint32_t remaining_time_s;
+    uint8_t guidance_lane_count;
+    uint8_t route_hints[MOTO_UI_ROUTE_POINT_CAPACITY];
+    uint8_t nearby_camera_index;
+    uint8_t camera_limit_kph;
+    uint8_t facility_type;
+    uint16_t facility_distance_m;
+    uint8_t guidance_lanes[8];
     uint8_t route_progress_percent;
     uint8_t gps_accuracy_m;
+    uint8_t approach_percent;
     uint8_t online;
     uint8_t has_destination;
     uint8_t route_request_in_flight;

@@ -21,6 +21,8 @@ platforms/ios/.build/
 platforms/ios/.swiftpm/
 platforms/ios/DerivedData/
 platforms/ios/MotoGPS.xcodeproj/
+platforms/ios/Pods/
+platforms/ios/MotoGPS.xcworkspace/
 **/xcuserdata/
 *.xcuserstate
 platforms/web/shell/runtime/
