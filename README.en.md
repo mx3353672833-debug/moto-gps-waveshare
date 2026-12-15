@@ -666,6 +666,6 @@ If you sideload Glimpse with a free Apple account, you need to refresh the signa
 
 **Funding goal: US$99 for the first year of [Apple Developer Program membership](https://developer.apple.com/programs/enroll/).** Once we reach the goal, we’ll enroll in the program and prepare the app for review.
 
-**Afdian profile: [Maler X](https://ifdian.net/a/maler).** We’ll post the fundraising link once creator verification is approved.
+**Afdian profile: [Maler X](https://ifdian.net/a/maler).** Creator verification is complete. We’ll add a direct link here once the Glimpse fundraiser goes live.
 
 If you'd like to install Glimpse from the App Store, leave a comment or follow progress in the [App Store discussion (#9)](https://github.com/mx3353672833-debug/moto-gps-waveshare/issues/9).
