@@ -137,6 +137,7 @@ void add_demo_road_context(moto::nav::NavSnapshot& output) {
         road.point_count,
         moto::nav::RoadContextClass::Residential,
     };
+    std::snprintf(output.road_context_polylines[index].name, 40, "%s", road.name);
   }
   output.has_road_context = true;
   output.has_building_context = false;
@@ -742,6 +743,8 @@ void PhoneNavBridge::consume_navigation(
     }
 
     phone_snapshot.next_maneuver = {};
+    phone_snapshot.road_hints = input.road_hints;
+    phone_snapshot.guidance_lanes = input.lanes;
     if (phone_snapshot.has_next_maneuver) {
       phone_snapshot.next_maneuver.id = input.maneuver_id;
       phone_snapshot.next_maneuver.type = map_maneuver(input.maneuver);
@@ -952,6 +955,10 @@ moto::ble::AckStatus PhoneNavBridge::consume_map_scene(
           static_cast<std::uint8_t>(road.points.size()),
           map_road_class(road.road_class),
       };
+      auto& metadata = target.road_context_polylines[next_road - 1];
+      std::snprintf(metadata.name, sizeof(metadata.name), "%s", road.name.c_str());
+      std::snprintf(metadata.forward_lanes, sizeof(metadata.forward_lanes), "%s", road.forward_lanes.c_str());
+      std::snprintf(metadata.backward_lanes, sizeof(metadata.backward_lanes), "%s", road.backward_lanes.c_str());
     }
 
     std::size_t next_building_point = 0;

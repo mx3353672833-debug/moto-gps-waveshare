@@ -85,6 +85,46 @@ final class AppModel: ObservableObject {
     @Published private(set) var mapGatewayBaseURL: URL
     @Published private(set) var isUpdatingGateway = false
     private var runtime: SharedNavigationRuntime?
+    private var sdkPlanner: AMapDriveProbe?
+    let supportsAMapNavigation = AMapDriveProbe.hasConfiguration()
+    @Published var amapFailure: String?
+
+    func openDrivingPlanner() {
+        guard supportsAMapNavigation, sdkPlanner == nil, !isNavigationActive, !isUpdatingGateway else { return }
+        let planner = AMapDriveProbe()
+        planner.page = navigation.displayPageName
+        sdkPlanner = planner
+        surroundingMap.reset()
+        bluetooth.connect()
+        planner.plan({ [weak self, weak planner] snapshot in
+            DispatchQueue.main.async {
+                guard let self, let planner, self.sdkPlanner === planner else { return }
+                self.receiveNavigation(snapshot)
+            }
+        }, ended: { [weak self, weak planner] in
+            DispatchQueue.main.async {
+                guard let self, let planner, self.sdkPlanner === planner else { return }
+                self.finishAMapPlanner()
+            }
+        }, failure: { [weak self, weak planner] reason in
+            DispatchQueue.main.async {
+                guard let self, let planner, self.sdkPlanner === planner else { return }
+                self.finishAMapPlanner()
+                self.amapFailure = reason
+            }
+        })
+    }
+
+    private func finishAMapPlanner() {
+        let planner = sdkPlanner
+        sdkPlanner = nil
+        planner?.stop()
+        surroundingMap.reset()
+        receiveNavigation(MotoNavCoreBridge().snapshot)
+    }
+    @Published var showSDKConsent = false
+    private var sdkDemo: AMapDriveProbe?
+    private var sdkDeadline: Task<Void, Never>?
     private var placeSearchTask: Task<Void, Never>?
     private var routePreviewTask: Task<Void, Never>?
     private var routePreviewRequestID: UInt32 = 1
@@ -118,6 +158,12 @@ final class AppModel: ObservableObject {
             guard let self else { return .failed }
             switch command.kind {
             case 0:
+                if let sdk = self.sdkDemo ?? self.sdkPlanner {
+                    let pages = ["navigation", "speed", "compass", "music"]
+                    guard Int(command.page) < pages.count else { return .unsupported }
+                    sdk.page = pages[Int(command.page)]
+                    return .accepted
+                }
                 guard let runtime = self.runtime else { return .invalidState }
                 return runtime.selectDisplayPage(rawValue: command.page)
                     ? .accepted
@@ -427,7 +473,61 @@ final class AppModel: ObservableObject {
     }
 
     func startDemoNavigation() {
-        guard !isNavigationActive, !isUpdatingGateway else { return }
+        guard !isNavigationActive, sdkPlanner == nil, !isUpdatingGateway else { return }
+        guard supportsAMapNavigation else {
+            startReplayDemo()
+            return
+        }
+        if !UserDefaults.standard.bool(forKey: "MotoGPS.SdkDemoConsent.v1") {
+            showSDKConsent = true
+            return
+        }
+        startSDKDemo()
+    }
+
+    func acceptSDKDemo() {
+        UserDefaults.standard.set(true, forKey: "MotoGPS.SdkDemoConsent.v1")
+        startSDKDemo()
+    }
+
+    private func startSDKDemo() {
+        guard !isNavigationActive else { return }
+        surroundingMap.reset()
+        bluetooth.connect()
+        isNavigationActive = true
+        isDemoActive = true
+        navigationFailure = nil
+        let demo = AMapDriveProbe()
+        demo.page = navigation.displayPageName
+        sdkDemo = demo
+        sdkDeadline = Task { [weak self, weak demo] in
+            try? await Task.sleep(for: .seconds(12))
+            guard !Task.isCancelled, let self, let demo, self.sdkDemo === demo else { return }
+            self.fallbackFromSDKDemo("高德模拟导航未返回位置")
+        }
+        demo.start({ [weak self, weak demo] snapshot in
+            DispatchQueue.main.async {
+                guard let self, let demo, self.sdkDemo === demo else { return }
+                self.sdkDeadline?.cancel()
+                self.receiveNavigation(snapshot)
+            }
+        }, failure: { [weak self, weak demo] reason in
+            DispatchQueue.main.async {
+                guard let self, let demo, self.sdkDemo === demo else { return }
+                self.fallbackFromSDKDemo(reason)
+            }
+        })
+    }
+
+    private func fallbackFromSDKDemo(_ reason: String) {
+        NSLog("[MotoDemo] SDK fallback: %@", reason)
+        sdkDeadline?.cancel()
+        sdkDemo?.stop()
+        sdkDemo = nil
+        startReplayDemo()
+    }
+
+    func startReplayDemo() {
         surroundingMap.reset()
         runtime?.stop()
         let demoSession = DemoNavigationSession()
@@ -443,8 +543,7 @@ final class AppModel: ObservableObject {
         navigationFailure = nil
         isDemoActive = true
         let started = runtime.start(
-            destination: JinanDemoFixture.requestedDestinationWGS84,
-            destinationPOIID: JinanDemoFixture.destinationPOIID
+            destination: ChinaCoordinateTransform.gcj02ToWGS84(GCJ02Point(longitudeDeg: 116.905920, latitudeDeg: 36.651305))
         )
         isNavigationActive = started
         if !started {
@@ -454,6 +553,12 @@ final class AppModel: ObservableObject {
     }
 
     func stopNavigation() {
+        sdkDeadline?.cancel()
+        if let demo = sdkDemo {
+            sdkDemo = nil
+            demo.stop()
+            receiveNavigation(MotoNavCoreBridge().snapshot)
+        }
         runtime?.stop()
         runtime = nil
         isNavigationActive = false
@@ -552,24 +657,31 @@ final class AppModel: ObservableObject {
 
     private func bind(_ runtime: SharedNavigationRuntime) {
         runtime.onSnapshot = { [weak self] snapshot in
-            self?.navigation = snapshot
-            if snapshot.stateName == "navigating" || snapshot.stateName == "arrived" {
-                self?.navigationFailure = nil
-            }
-            self?.bluetooth.sendNavigationSnapshot(snapshot)
-            if snapshot.hasRouteView {
-                self?.surroundingMap.update(
-                    latitudeDeg: snapshot.routeViewOriginLatitudeDeg,
-                    longitudeDeg: snapshot.routeViewOriginLongitudeDeg,
-                    routePoints: snapshot.routeViewPoints.map {
-                        OfflineMapPointE6(latitudeE6: Int32(($0.latitudeDeg * 1_000_000).rounded()),
-                                          longitudeE6: Int32(($0.longitudeDeg * 1_000_000).rounded()))
-                    }
-                )
-            }
+            self?.receiveNavigation(snapshot)
         }
         runtime.onFailure = { [weak self] message in
             self?.navigationFailure = message
+        }
+    }
+
+    private func receiveNavigation(_ snapshot: MotoNavCoreSnapshot) {
+        #if DEBUG
+        if isDemoActive && snapshot.totalDistanceM > 0 && navigation.routeID != snapshot.routeID {
+            NSLog("[MotoDemo] route=%@ total=%.0fm remaining=%.0fm", snapshot.routeID, snapshot.totalDistanceM, snapshot.remainingDistanceM)
+        }
+        #endif
+        navigation = snapshot
+        if snapshot.stateName == "navigating" || snapshot.stateName == "arrived" { navigationFailure = nil }
+        bluetooth.sendNavigationSnapshot(snapshot)
+        if snapshot.hasRouteView {
+            surroundingMap.update(
+                latitudeDeg: snapshot.routeViewOriginLatitudeDeg,
+                longitudeDeg: snapshot.routeViewOriginLongitudeDeg,
+                routePoints: snapshot.routeViewPoints.map {
+                    OfflineMapPointE6(latitudeE6: Int32(($0.latitudeDeg * 1_000_000).rounded()),
+                                      longitudeE6: Int32(($0.longitudeDeg * 1_000_000).rounded()))
+                }
+            )
         }
     }
 

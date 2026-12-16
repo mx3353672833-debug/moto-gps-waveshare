@@ -103,6 +103,7 @@ for (const { way, ring } of buildingCandidates) {
 const routeFixture = JSON.parse(fs.readFileSync(routeFixturePath, "utf8"));
 const roads = routeFixture.road_context.map((road) => ({
   osm_way_id: road.osm_way_id,
+  name: road.name,
   class: classifyRoad(road.highway),
   points_e6: road.points_wgs84.map(toGcjE6),
 }));

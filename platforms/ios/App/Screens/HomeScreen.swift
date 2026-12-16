@@ -7,6 +7,7 @@ struct HomeScreen: View {
     let present: (MotoSheet) -> Void
 
     @FocusState private var searchFocused: Bool
+    @State private var showsAMapConsent = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -33,6 +34,12 @@ struct HomeScreen: View {
                 }
             }
             .padding(.bottom, 36)
+        }
+        .alert("使用高德导航？", isPresented: $showsAMapConsent) {
+            Button("同意并继续") { model.openDrivingPlanner() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("高德会使用位置、搜索内容、起终点和设备信息。你可以在“隐私与数据”查看高德隐私政策。")
         }
         .scrollDismissesKeyboard(.interactively)
         .scrollIndicators(.hidden)
@@ -199,6 +206,12 @@ struct HomeScreen: View {
     private var homeContent: some View {
         VStack(spacing: 28) {
             if !model.isGatewayConfigured { gatewayCard }
+            if model.supportsAMapNavigation {
+                ShortcutTile(title: "高德驾车导航", subtitle: "用高德搜索目的地和规划路线", systemImage: "car") {
+                    showsAMapConsent = true
+                }
+                .accessibilityIdentifier("amap-driving-button")
+            }
             shortcuts
             recentSection
         }

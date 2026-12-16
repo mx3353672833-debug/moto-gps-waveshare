@@ -10,6 +10,7 @@
   "roads": [
     {
       "osm_way_id": 1296826090,
+      "name": "大数据产业基地园区道路",
       "class": "service",
       "points_e6": [
         [
@@ -36,6 +37,7 @@
     },
     {
       "osm_way_id": 1222956211,
+      "name": "新泺大街北侧车道",
       "class": "secondary",
       "points_e6": [
         [
@@ -54,6 +56,7 @@
     },
     {
       "osm_way_id": 136622039,
+      "name": "新泺大街西段双向车道",
       "class": "secondary",
       "points_e6": [
         [
@@ -80,6 +83,7 @@
     },
     {
       "osm_way_id": 562686627,
+      "name": "舜华西路",
       "class": "secondary",
       "points_e6": [
         [
@@ -122,6 +126,7 @@
     },
     {
       "osm_way_id": 261478935,
+      "name": "北段园区道路（OSM未命名）",
       "class": "service",
       "points_e6": [
         [
@@ -216,6 +221,7 @@
     },
     {
       "osm_way_id": 261478934,
+      "name": "银荷大厦停车场",
       "class": "service",
       "points_e6": [
         [
@@ -266,6 +272,7 @@
     },
     {
       "osm_way_id": 1339796791,
+      "name": "D栋西北侧园区道路（OSM未命名）",
       "class": "service",
       "points_e6": [
         [
@@ -284,6 +291,7 @@
     },
     {
       "osm_way_id": 188224840,
+      "name": "西侧居住区道路（OSM未命名）",
       "class": "residential",
       "points_e6": [
         [
@@ -322,6 +330,7 @@
     },
     {
       "osm_way_id": 910664044,
+      "name": "西侧园区环路（OSM未命名）",
       "class": "residential",
       "points_e6": [
         [
@@ -376,6 +385,7 @@
     },
     {
       "osm_way_id": 910896680,
+      "name": "北中段园区支路（OSM未命名）",
       "class": "service",
       "points_e6": [
         [
@@ -402,6 +412,7 @@
     },
     {
       "osm_way_id": 915085979,
+      "name": "东侧园区道路（OSM未命名）",
       "class": "service",
       "points_e6": [
         [
@@ -436,6 +447,7 @@
     },
     {
       "osm_way_id": 914735347,
+      "name": "中段园区环路（OSM未命名）",
       "class": "residential",
       "points_e6": [
         [
@@ -506,6 +518,7 @@
     },
     {
       "osm_way_id": 914735349,
+      "name": "中段东侧支路（OSM未命名）",
       "class": "service",
       "points_e6": [
         [
@@ -540,6 +553,7 @@
     },
     {
       "osm_way_id": 977925493,
+      "name": "中段西侧园区道路（OSM未命名）",
       "class": "service",
       "points_e6": [
         [
@@ -594,6 +608,7 @@
     },
     {
       "osm_way_id": 915078291,
+      "name": "中南段东侧园区道路（OSM未命名）",
       "class": "service",
       "points_e6": [
         [
@@ -636,6 +651,7 @@
     },
     {
       "osm_way_id": 790389632,
+      "name": "伯乐路",
       "class": "secondary",
       "points_e6": [
         [
@@ -674,6 +690,7 @@
     },
     {
       "osm_way_id": 1270602750,
+      "name": "伯乐路南侧支路（OSM未命名）",
       "class": "residential",
       "points_e6": [
         [
@@ -704,6 +721,7 @@
     },
     {
       "osm_way_id": 1270602752,
+      "name": "南段西侧道路（OSM未命名）",
       "class": "residential",
       "points_e6": [
         [
@@ -730,6 +748,7 @@
     },
     {
       "osm_way_id": 910269741,
+      "name": "南段西侧园区环路（OSM未命名）",
       "class": "service",
       "points_e6": [
         [
@@ -812,6 +831,7 @@
     },
     {
       "osm_way_id": 973997336,
+      "name": "坤顺路双向车道",
       "class": "secondary",
       "points_e6": [
         [
@@ -842,6 +862,7 @@
     },
     {
       "osm_way_id": 1271695039,
+      "name": "浪潮园区北侧道路（OSM未命名）",
       "class": "service",
       "points_e6": [
         [
@@ -856,6 +877,7 @@
     },
     {
       "osm_way_id": 610243118,
+      "name": "浪潮园区北侧横向道路（OSM未命名）",
       "class": "service",
       "points_e6": [
         [
@@ -870,6 +892,7 @@
     },
     {
       "osm_way_id": 610243120,
+      "name": "浪潮园区中部横向道路（OSM未命名）",
       "class": "service",
       "points_e6": [
         [
@@ -884,6 +907,7 @@
     },
     {
       "osm_way_id": 609637823,
+      "name": "浪潮科技园内部道路",
       "class": "service",
       "points_e6": [
         [

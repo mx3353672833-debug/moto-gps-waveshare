@@ -10,6 +10,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, copy) NSString *displayPageName;
 @property(nonatomic, copy) NSString *maneuverName;
 @property(nonatomic, copy) NSString *trafficName;
+@property(nonatomic, copy, nullable) NSData *guidanceLanes;
+@property(nonatomic, copy, nullable) NSData *roadHints;
 @property(nonatomic) BOOL hasDestination;
 @property(nonatomic) BOOL hasFix;
 @property(nonatomic) BOOL gnssStale;
@@ -21,6 +23,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) uint32_t routeGeneration;
 @property(nonatomic) uint32_t maneuverID;
 @property(nonatomic) uint32_t distanceToManeuverM;
+@property(nonatomic) BOOL hasNextManeuver;
 @property(nonatomic) uint32_t remainingDistanceM;
 @property(nonatomic) uint32_t remainingDurationS;
 @property(nonatomic) uint32_t routeProgressM;
@@ -90,6 +93,9 @@ typedef NS_ENUM(uint8_t, MotoBLECameraRecordingState) {
 @end
 
 @interface MotoBLEMapRoadInput : NSObject
+@property(nonatomic, copy) NSString *roadName;
+@property(nonatomic, copy) NSString *forwardLanes;
+@property(nonatomic, copy) NSString *backwardLanes;
 @property(nonatomic, copy) NSString *className;
 @property(nonatomic, copy) NSArray<MotoBLEMapPointInput *> *points;
 @end

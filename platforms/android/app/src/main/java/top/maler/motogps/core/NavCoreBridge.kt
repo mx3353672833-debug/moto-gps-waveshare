@@ -44,6 +44,8 @@ data class NavCoreSnapshot(
     val trafficName: String = "unknown",
     val nowMs: Long = 0,
     val routeGeneration: Long = 0,
+    val guidanceLanes: List<Int> = emptyList(),
+    val roadHints: List<Int> = emptyList(),
 )
 
 @Serializable

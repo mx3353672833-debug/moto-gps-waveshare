@@ -505,9 +505,12 @@ ble::TrafficLevel BleTrafficFromName(std::string_view name) {
 //          remainingDistanceM, remainingDurationS, routeProgressM, totalDistanceM,
 //          speedDeciKph, speedLimitKph, headingCdeg, accuracyDm, crossTrackDm,
 //          roundaboutExit
+std::string Utf8Prefix(std::string bytes, std::size_t maximum_bytes);
+
 ble::NavigationSnapshot SnapshotFromInput(JNIEnv* env, jobjectArray names_array,
                                           jbooleanArray flags_array, jlongArray numbers_array,
-                                          jbyteArray road_name, jbyteArray instruction) {
+                                          jbyteArray road_name, jbyteArray instruction,
+                                          jbyteArray lanes, jbyteArray road_hints) {
   const auto names = Utf8Array(env, names_array);
   const auto flags = Booleans(env, flags_array);
   const auto numbers = Longs(env, numbers_array);
@@ -532,7 +535,7 @@ ble::NavigationSnapshot SnapshotFromInput(JNIEnv* env, jobjectArray names_array,
   if (flag(4)) snapshot.flags |= ble::NavigationRouteRequestInFlight;
   if (flag(5)) snapshot.flags |= ble::NavigationTrafficRequestInFlight;
   if (flag(6)) snapshot.flags |= ble::NavigationHasRouteView;
-  if (!name(3).empty() && name(3) != "unknown") {
+  if (flag(7) || (!name(3).empty() && name(3) != "unknown")) {
     snapshot.flags |= ble::NavigationHasNextManeuver;
   }
   snapshot.route_token = U32(number(0));
@@ -549,8 +552,14 @@ ble::NavigationSnapshot SnapshotFromInput(JNIEnv* env, jobjectArray names_array,
   snapshot.accuracy_dm = U16(number(11));
   snapshot.cross_track_dm = U16(number(12));
   snapshot.roundabout_exit = U8(number(13));
-  snapshot.road_name = Utf8(env, road_name);
-  snapshot.instruction = Utf8(env, instruction);
+  snapshot.road_name = Utf8Prefix(Utf8(env, road_name), ble::kMaxRoadNameBytes);
+  snapshot.instruction = Utf8Prefix(Utf8(env, instruction), ble::kMaxInstructionBytes);
+  const auto lane_bytes = Utf8(env, lanes);
+  const auto hint_bytes = Utf8(env, road_hints);
+  snapshot.lanes.assign(lane_bytes.begin(), lane_bytes.end());
+  snapshot.road_hints.assign(hint_bytes.begin(), hint_bytes.end());
+  if (!snapshot.lanes.empty()) snapshot.flags |= ble::NavigationHasLanes;
+  if (!snapshot.road_hints.empty()) snapshot.flags |= ble::NavigationHasRoadHints;
   return snapshot;
 }
 
@@ -612,13 +621,27 @@ ble::MapScene MapSceneFromInput(JNIEnv* env, jlong revision, jint origin_lat_e6,
                                 jint origin_lon_e6, jint radius_m, jobjectArray road_classes,
                                 jintArray road_counts, jintArray road_points,
                                 jobjectArray building_classes, jintArray building_counts,
-                                jintArray building_points) {
+                                jintArray building_points, jobjectArray road_details) {
   ble::MapScene scene;
   scene.scene_revision = U32(revision);
   scene.view_origin = {origin_lat_e6, origin_lon_e6};
   scene.radius_m = U16(radius_m);
   scene.roads = MapShapes<ble::MapRoadPolyline, ble::MapRoadClass>(
       env, road_classes, road_counts, road_points, &MapRoadClassFromName);
+  const auto details = Utf8Array(env, road_details);
+  const auto lane_codes = [](const std::string& value) {
+    return value.size() <= 8 && std::all_of(value.begin(), value.end(), [](char lane) {
+      return lane >= '0' && lane <= '7';
+    }) ? value : std::string{};
+  };
+  if (details.size() == scene.roads.size() * 3) {
+    for (std::size_t index = 0; index < scene.roads.size(); ++index) {
+      auto& road = scene.roads[index];
+      road.name = Utf8Prefix(details[3 * index], 39);
+      road.forward_lanes = lane_codes(details[3 * index + 1]);
+      road.backward_lanes = lane_codes(details[3 * index + 2]);
+    }
+  }
   scene.buildings = MapShapes<ble::MapBuildingFootprint, ble::MapBuildingClass>(
       env, building_classes, building_counts, building_points, &MapBuildingClassFromName);
   return scene;
@@ -978,19 +1001,21 @@ MOTO_JNI(jobjectArray, bleEncodeAck)(JNIEnv* env, jclass, jlong handle, jint seq
 MOTO_JNI(jobjectArray, bleEncodeNavigationSnapshot)(JNIEnv* env, jclass, jlong handle,
                                                     jobjectArray names, jbooleanArray flags,
                                                     jlongArray numbers, jbyteArray road_name,
-                                                    jbyteArray instruction) {
+                                                    jbyteArray instruction, jbyteArray lanes,
+                                                    jbyteArray road_hints) {
   auto* storage = Codec(handle);
-  const auto snapshot = SnapshotFromInput(env, names, flags, numbers, road_name, instruction);
+  const auto snapshot = SnapshotFromInput(env, names, flags, numbers, road_name, instruction, lanes, road_hints);
   return EncodeMessage(env, storage, ble::Message{snapshot}, 0);
 }
 
 MOTO_JNI(jbyteArray, bleEncodeNavigationPayload)(JNIEnv* env, jclass, jlong handle,
                                                  jobjectArray names, jbooleanArray flags,
                                                  jlongArray numbers, jbyteArray road_name,
-                                                 jbyteArray instruction) {
+                                                 jbyteArray instruction, jbyteArray lanes,
+                                                    jbyteArray road_hints) {
   auto* storage = Codec(handle);
   const auto payload = ble::encode_message(
-      ble::Message{SnapshotFromInput(env, names, flags, numbers, road_name, instruction)});
+      ble::Message{SnapshotFromInput(env, names, flags, numbers, road_name, instruction, lanes, road_hints)});
   if (!payload.ok()) {
     SetError(storage, payload.error, payload.offset);
     return nullptr;
@@ -1074,11 +1099,11 @@ MOTO_JNI(jobjectArray, bleEncodeMapScene)(JNIEnv* env, jclass, jlong handle, jlo
                                           jint origin_lat_e6, jint origin_lon_e6, jint radius_m,
                                           jobjectArray road_classes, jintArray road_counts,
                                           jintArray road_points, jobjectArray building_classes,
-                                          jintArray building_counts, jintArray building_points) {
+                                          jintArray building_counts, jintArray building_points, jobjectArray road_details) {
   auto* storage = Codec(handle);
   const auto scene = MapSceneFromInput(env, revision, origin_lat_e6, origin_lon_e6, radius_m,
                                        road_classes, road_counts, road_points, building_classes,
-                                       building_counts, building_points);
+                                       building_counts, building_points, road_details);
   return EncodeMessage(env, storage, ble::Message{scene}, ble::AckRequested);
 }
 
@@ -1088,11 +1113,11 @@ MOTO_JNI(jbyteArray, bleEncodeMapScenePayload)(JNIEnv* env, jclass, jlong handle
                                                jintArray road_counts, jintArray road_points,
                                                jobjectArray building_classes,
                                                jintArray building_counts,
-                                               jintArray building_points) {
+                                               jintArray building_points, jobjectArray road_details) {
   auto* storage = Codec(handle);
   const auto payload = ble::encode_message(ble::Message{MapSceneFromInput(
       env, revision, origin_lat_e6, origin_lon_e6, radius_m, road_classes, road_counts,
-      road_points, building_classes, building_counts, building_points)});
+      road_points, building_classes, building_counts, building_points, road_details)});
   if (!payload.ok()) {
     SetError(storage, payload.error, payload.offset);
     return nullptr;

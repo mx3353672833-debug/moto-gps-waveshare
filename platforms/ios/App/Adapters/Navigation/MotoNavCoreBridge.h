@@ -76,6 +76,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly, copy) NSString *instructionText;
 @property(nonatomic, readonly) uint8_t roundaboutExit;
 @property(nonatomic, readonly, copy) NSString *trafficName;
+@property(nonatomic, readonly, copy, nullable) NSData *guidanceLanes;
+@property(nonatomic, readonly, copy, nullable) NSData *roadHints;
 @property(nonatomic, readonly) uint64_t nowMs;
 @property(nonatomic, readonly) uint32_t routeGeneration;
 @end

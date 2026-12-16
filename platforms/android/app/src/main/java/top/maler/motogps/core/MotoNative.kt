@@ -98,6 +98,8 @@ internal object MotoNative {
         numbers: LongArray,
         roadName: ByteArray,
         instruction: ByteArray,
+        lanes: ByteArray,
+        roadHints: ByteArray,
     ): Array<ByteArray>?
 
     @JvmStatic external fun bleEncodeNavigationPayload(
@@ -107,6 +109,8 @@ internal object MotoNative {
         numbers: LongArray,
         roadName: ByteArray,
         instruction: ByteArray,
+        lanes: ByteArray,
+        roadHints: ByteArray,
     ): ByteArray?
 
     @JvmStatic external fun bleEncodeRouteGeometry(
@@ -150,6 +154,7 @@ internal object MotoNative {
         buildingClasses: Array<ByteArray>,
         buildingCounts: IntArray,
         buildingPoints: IntArray,
+        roadDetails: Array<ByteArray>,
     ): Array<ByteArray>?
 
     @JvmStatic external fun bleEncodeMapScenePayload(
@@ -164,6 +169,7 @@ internal object MotoNative {
         buildingClasses: Array<ByteArray>,
         buildingCounts: IntArray,
         buildingPoints: IntArray,
+        roadDetails: Array<ByteArray>,
     ): ByteArray?
 
     @JvmStatic external fun blePushFrame(handle: Long, frame: ByteArray, receivedAtMs: Long): LongArray?

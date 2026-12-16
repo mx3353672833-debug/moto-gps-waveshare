@@ -24,6 +24,8 @@ val keystoreProperties = Properties().apply {
 // Optional default gateway baked into a private build. Public builds leave it
 // empty so riders configure their own deployment in the app.
 val bundledGatewayBaseUrl = (findProperty("motoGatewayBaseUrl") as String?) ?: ""
+val amapAndroidKey = providers.gradleProperty("motoAmapAndroidKey")
+    .orElse(providers.environmentVariable("AMAP_ANDROID_KEY")).getOrElse("")
 
 android {
     namespace = "top.maler.motogps"
@@ -32,6 +34,8 @@ android {
 
     defaultConfig {
         applicationId = "top.maler.motogps"
+        manifestPlaceholders["amapAndroidKey"] = amapAndroidKey
+        buildConfigField("boolean", "AMAP_NAVIGATION_CONFIGURED", (amapAndroidKey.length == 32).toString())
         minSdk = 26
         targetSdk = 36
         versionCode = 10
@@ -156,6 +160,7 @@ androidComponents {
 }
 
 dependencies {
+    implementation("com.amap.api:navi-3dmap-location-search:11.3.100_3dmap11.3.100_loc11.3.000_sea9.8.1")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

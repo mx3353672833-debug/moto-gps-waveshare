@@ -46,6 +46,9 @@ data class OfflineMapRoad(
     @SerialName("osm_way_id") val osmWayId: Long? = null,
     @SerialName("class") val roadClass: String,
     @SerialName("points_e6") val points: List<OfflineMapPointE6>,
+    val name: String? = null,
+    @SerialName("forward_lanes") val forwardLanes: String? = null,
+    @SerialName("backward_lanes") val backwardLanes: String? = null,
 )
 
 @Serializable
@@ -89,7 +92,12 @@ data class OfflineMapSceneWindow(
         originLatitudeE6 = origin.latitudeE6,
         originLongitudeE6 = origin.longitudeE6,
         radiusM = radiusM,
-        roads = roads.map { road -> BleMapShape(road.roadClass, road.points.map { BleMapPoint(it.latitudeE6, it.longitudeE6) }) },
+        roads = roads.map { road ->
+            BleMapShape(
+                road.roadClass, road.points.map { BleMapPoint(it.latitudeE6, it.longitudeE6) },
+                road.name.orEmpty(), road.forwardLanes.orEmpty(), road.backwardLanes.orEmpty(),
+            )
+        },
         buildings = buildings.map { b -> BleMapShape(b.buildingClass, b.points.map { BleMapPoint(it.latitudeE6, it.longitudeE6) }) },
     )
 }

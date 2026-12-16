@@ -29,6 +29,9 @@
         "required": ["class", "points_e6"],
         "properties": {
           "osm_way_id": { "type": "integer", "minimum": 1 },
+          "name": { "type": "string" },
+          "forward_lanes": { "type": "string", "pattern": "^[0-7]{1,8}$" },
+          "backward_lanes": { "type": "string", "pattern": "^[0-7]{1,8}$" },
           "class": {
             "enum": ["motorway", "primary", "secondary", "residential", "service", "other"]
           },

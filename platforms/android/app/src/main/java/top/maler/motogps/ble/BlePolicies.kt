@@ -119,6 +119,7 @@ class BleHandshakeGate(localMaximumFrameSize: Int) {
         const val MINIMUM_FRAME_SIZE = 13
         const val MAXIMUM_FRAME_SIZE = 512
         const val CAPABILITY_MAP_SCENE = 1L shl 7
+        const val CAPABILITY_ROAD_DETAILS = 1L shl 16
         const val CAPABILITY_DISPLAY_PAGE_ORDER = 1L shl 8
 
         /** navigation, route geometry, traffic, touch commands, command ACK. */

@@ -547,6 +547,8 @@ void test_map_scene_atomically_replaces_roads_and_buildings_at_capacity() {
   navigation.route_token = 77;
   navigation.route_generation = 1;
   navigation.heading_cdeg = 9'000;
+  navigation.flags |= moto::ble::NavigationHasNextManeuver | moto::ble::NavigationHasLanes;
+  navigation.lanes = {1, 2, 36, 38};
   CHECK(bridge.on_message(make_message(navigation, 50)) ==
         moto::ble::AckStatus::Ok);
 
@@ -561,6 +563,13 @@ void test_map_scene_atomically_replaces_roads_and_buildings_at_capacity() {
   };
   CHECK(bridge.on_message(make_message(geometry, 51)) ==
         moto::ble::AckStatus::Ok);
+  pump(bridge);
+  CHECK(moto::test::phone_nav_bridge_last_lanes() == navigation.lanes);
+  navigation.flags &= ~moto::ble::NavigationHasLanes;
+  navigation.lanes.clear();
+  CHECK(bridge.on_message(make_message(navigation, 52)) == moto::ble::AckStatus::Ok);
+  pump(bridge);
+  CHECK(moto::test::phone_nav_bridge_last_lanes().empty());
 
   moto::ble::MapScene first;
   first.scene_revision = 1;

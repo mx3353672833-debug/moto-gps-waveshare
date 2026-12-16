@@ -29,12 +29,18 @@ struct OfflineMapPointE6: Codable, Equatable, Hashable, Sendable {
 }
 
 struct OfflineMapRoad: Codable, Hashable, Sendable {
+    var name: String? = nil
+    var forwardLanes: String? = nil
+    var backwardLanes: String? = nil
     let osmWayID: Int64?
     let roadClass: String
     let points: [OfflineMapPointE6]
 
     private enum CodingKeys: String, CodingKey {
         case osmWayID = "osm_way_id"
+        case name
+        case forwardLanes = "forward_lanes"
+        case backwardLanes = "backward_lanes"
         case roadClass = "class"
         case points = "points_e6"
     }
@@ -304,6 +310,7 @@ struct InMemoryOfflineMapSceneIndex: OfflineMapSceneQuerying {
                 if run.last != end { run.append(end) }
             } else if run.count >= 2 {
                 result.append(OfflineMapRoad(
+                    name: road.name, forwardLanes: road.forwardLanes, backwardLanes: road.backwardLanes,
                     osmWayID: road.osmWayID,
                     roadClass: road.roadClass,
                     points: run
@@ -315,6 +322,7 @@ struct InMemoryOfflineMapSceneIndex: OfflineMapSceneQuerying {
         }
         if run.count >= 2 {
             result.append(OfflineMapRoad(
+                name: road.name, forwardLanes: road.forwardLanes, backwardLanes: road.backwardLanes,
                 osmWayID: road.osmWayID,
                 roadClass: road.roadClass,
                 points: run
@@ -326,8 +334,9 @@ struct InMemoryOfflineMapSceneIndex: OfflineMapSceneQuerying {
             guard clipped.points.count > 24 else { return [clipped] }
             return stride(from: 0, to: clipped.points.count - 1, by: 23).map { start in
                 let end = min(start + 24, clipped.points.count)
-                return OfflineMapRoad(osmWayID: clipped.osmWayID, roadClass: clipped.roadClass,
-                                      points: Array(clipped.points[start ..< end]))
+                return OfflineMapRoad(name: clipped.name, forwardLanes: clipped.forwardLanes,
+                                      backwardLanes: clipped.backwardLanes, osmWayID: clipped.osmWayID,
+                                      roadClass: clipped.roadClass, points: Array(clipped.points[start ..< end]))
             }
         }
     }
@@ -528,7 +537,7 @@ final class OfflineMapSceneCoordinator {
 }
 
 extension OfflineMapSceneWindow {
-    func makeBLEInput() -> MotoBLEMapSceneInput {
+    func makeBLEInput(withDetails: Bool = false) -> MotoBLEMapSceneInput {
         let input = MotoBLEMapSceneInput()
         input.sceneRevision = revision
         input.originLatitudeE6 = origin.latitudeE6
@@ -537,6 +546,17 @@ extension OfflineMapSceneWindow {
         input.roads = roads.map { road in
             let value = MotoBLEMapRoadInput()
             value.className = road.roadClass
+            if withDetails {
+                var name = String((road.name ?? "").prefix(39))
+                while name.utf8.count > 39 { name.removeLast() }
+                value.roadName = name
+                func lanes(_ source: String?) -> String {
+                    guard let source, source.utf8.count <= 8, source.utf8.allSatisfy({ (48...55).contains($0) }) else { return "" }
+                    return source
+                }
+                value.forwardLanes = lanes(road.forwardLanes)
+                value.backwardLanes = lanes(road.backwardLanes)
+            }
             value.points = road.points.map { point in
                 let value = MotoBLEMapPointInput()
                 value.latitudeE6 = point.latitudeE6

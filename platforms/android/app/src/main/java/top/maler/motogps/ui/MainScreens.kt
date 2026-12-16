@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.TravelExplore
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -62,11 +63,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -74,7 +80,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.amap.api.navi.AmapNaviType
+import top.maler.motogps.BuildConfig
 import top.maler.motogps.app.AppModel
+import top.maler.motogps.nav.AmapPlanner
 import top.maler.motogps.ble.BleDeviceSnapshot
 import top.maler.motogps.location.SearchLocationStatus
 import top.maler.motogps.model.PlaceSearchResult
@@ -99,6 +108,26 @@ class ScreenActions(
 @Composable
 fun HomeScreen(model: AppModel, actions: ScreenActions, searchFocus: FocusRequester) {
     val focusManager = LocalFocusManager.current
+    val context = LocalContext.current
+    var selectedMode by remember { mutableStateOf<AmapNaviType?>(null) }
+    selectedMode?.let { mode ->
+        AlertDialog(
+            onDismissRequest = { selectedMode = null },
+            title = { Text("使用高德导航？") },
+            text = { Text("高德会使用位置、搜索内容、起终点和设备信息。你可以在“隐私与数据”查看高德隐私政策。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    selectedMode = null
+                    val notify = { message: String ->
+                        android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+                    }
+                    runCatching { AmapPlanner(context, model::publishSdkNavigation, notify).open(mode) }
+                        .onFailure { notify("高德导航启动失败") }
+                }) { Text("同意并继续") }
+            },
+            dismissButton = { TextButton(onClick = { selectedMode = null }) { Text("取消") } },
+        )
+    }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -198,6 +227,15 @@ fun HomeScreen(model: AppModel, actions: ScreenActions, searchFocus: FocusReques
                                 model.selectPlace(place)
                             }
                         }
+                    }
+                }
+                if (BuildConfig.AMAP_NAVIGATION_CONFIGURED && !model.isNavigationActive) {
+                    section("amap", header = "高德导航") {
+                        ActionRow("驾车", Icons.Outlined.Map, onClick = { selectedMode = AmapNaviType.DRIVER })
+                        SectionDivider()
+                        ActionRow("骑行", Icons.Outlined.Map, onClick = { selectedMode = AmapNaviType.RIDE })
+                        SectionDivider()
+                        ActionRow("步行", Icons.Outlined.Map, onClick = { selectedMode = AmapNaviType.WALK })
                     }
                 }
                 section("tools", footer = "连接圆屏后，导航指引会自动同步。") {

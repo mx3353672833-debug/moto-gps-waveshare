@@ -5,6 +5,7 @@ import path from "node:path";
 import readline from "node:readline";
 import crypto from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { roadDetails } from '../../backend/src/road-details.js';
 import { fileURLToPath } from "node:url";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -298,8 +299,8 @@ database.exec(fs.readFileSync(schemaPath, "utf8"));
 database.exec("BEGIN IMMEDIATE");
 
 const insertRoad = database.prepare(`
-  INSERT INTO roads(osm_way_id,class,min_lat_e6,max_lat_e6,min_lon_e6,max_lon_e6,points)
-  VALUES(?,?,?,?,?,?,?)
+  INSERT INTO roads(osm_way_id,class,min_lat_e6,max_lat_e6,min_lon_e6,max_lon_e6,points,name,forward_lanes,backward_lanes)
+  VALUES(?,?,?,?,?,?,?,?,?,?)
 `);
 const insertRoadRtree = database.prepare(
   "INSERT INTO road_rtree VALUES(?,?,?,?,?)",
@@ -350,6 +351,7 @@ for await (let line of reader) {
         continue;
       }
       const [minLat, maxLat, minLon, maxLon] = bounds(points);
+      const details = roadDetails(properties);
       const result = insertRoad.run(
         osmId,
         mapRoadClass(properties.highway),
@@ -358,6 +360,7 @@ for await (let line of reader) {
         minLon,
         maxLon,
         encodePoints(points),
+        details.name ?? null, details.forward_lanes ?? null, details.backward_lanes ?? null,
       );
       insertRoadRtree.run(result.lastInsertRowid, minLat, maxLat, minLon, maxLon);
       stats.roads += 1;

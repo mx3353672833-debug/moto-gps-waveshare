@@ -17,12 +17,21 @@ class SQLiteOfflineMapSceneIndex(file: File) : OfflineMapSceneQuerying {
     private val database: SQLiteDatabase =
         SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS)
     private var rtreeAvailable = true
+    private val roadDetailColumns: String
 
     init {
         try {
             val valid = metadata("schema_version") == "1" && metadata("coordinate_system") == "GCJ-02" &&
                 database.version == 1
             if (!valid) throw MapException("离线地图格式无效")
+            val columns = database.rawQuery("PRAGMA table_info(roads)", null).use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(1)) }
+            }
+            roadDetailColumns = if (columns.containsAll(listOf("name", "forward_lanes", "backward_lanes"))) {
+                "r.name, r.forward_lanes, r.backward_lanes"
+            } else {
+                "NULL, NULL, NULL"
+            }
         } catch (error: Exception) {
             database.close()
             throw error
@@ -53,11 +62,11 @@ class SQLiteOfflineMapSceneIndex(file: File) : OfflineMapSceneQuerying {
             LIMIT 512
         """
         val rtree = """
-            SELECT r.osm_way_id, r.class, r.points FROM road_rtree AS x JOIN roads AS r ON r.id = x.id
+            SELECT r.osm_way_id, r.class, r.points, $roadDetailColumns FROM road_rtree AS x JOIN roads AS r ON r.id = x.id
             WHERE x.max_lat_e6 >= ?1 AND x.min_lat_e6 <= ?2 AND x.max_lon_e6 >= ?3 AND x.min_lon_e6 <= ?4 $order
         """
         val plain = """
-            SELECT r.osm_way_id, r.class, r.points FROM roads AS r
+            SELECT r.osm_way_id, r.class, r.points, $roadDetailColumns FROM roads AS r
             WHERE r.max_lat_e6 >= ?1 AND r.min_lat_e6 <= ?2 AND r.max_lon_e6 >= ?3 AND r.min_lon_e6 <= ?4 $order
         """
         return select(rtree, plain, bounds, origin) { cursor ->
@@ -67,6 +76,9 @@ class SQLiteOfflineMapSceneIndex(file: File) : OfflineMapSceneQuerying {
                 osmWayId = if (cursor.isNull(0)) null else cursor.getLong(0),
                 roadClass = roadClass(cursor.getInt(1)),
                 points = points,
+                name = cursor.getString(3),
+                forwardLanes = cursor.getString(4),
+                backwardLanes = cursor.getString(5),
             )
         }
     }

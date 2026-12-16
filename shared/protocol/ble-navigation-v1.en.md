@@ -211,7 +211,7 @@ u16 heartbeat_interval_ms  >=250
 ```
 
 Capability bits: bit0 navigation, bit1 route geometry, bit2 traffic, bit3 media state, bit4
-touch commands, bit5 music commands, bit6 command ACK, bit7 map scene, bit8 display page layout, bit9 map browse, bit10 action camera.
+touch commands, bit5 music commands, bit6 command ACK, bit7 map scene, bit8 display page layout, bit9 map browse, bit10 action camera and bit16 road details.
 
 ### 6.2 Heartbeat (`0x02`, fixed 11 bytes)
 
@@ -294,6 +294,8 @@ The fixed part together with the two string length bytes is 53 bytes. flags:
 basis `2166136261`, xor per byte and then multiply by `16777619`, overflowing naturally as
 uint32; if the result is 0 it becomes 1. With no route the token/generation are 0; with
 HasRouteView both must be non-zero.
+
+Devices that advertise road details (bit 16) can receive optional NavigationSnapshot fields after the two legacy strings. Bit 9 adds a length byte and road hints (facility type and distance, one byte per route point for traffic and events, and an optional camera index and speed limit). Bit 8 adds one to eight lane bytes in left-to-right order at the end of the payload.
 
 ### 6.5 RouteGeometry (`0x11`)
 
@@ -430,6 +432,8 @@ the iOS `SurroundingMapStore` selects a window, which `ESP32BLECentral` sends th
 C++ codec; the ESP32 `PhoneNavBridge` validates and atomically commits it, then passes it through
 `NavPresenter` to the road and building LVGL layers. Implementing this path does not establish
 that map coverage in every region, weak-network behavior or road testing has been accepted.
+
+With road details negotiated, a road class may set its high bit to include a UTF-8 name (at most 39 bytes) and two optional lane strings (up to eight digits each) before the point count. Each digit is a turn mask (1 left, 2 straight, 4 right). The two strings are ordered left-to-right from the driver's perspective in each travel direction.
 
 ### 6.9 DeviceCommand (`0x20`, 13, 17 or 21 bytes)
 

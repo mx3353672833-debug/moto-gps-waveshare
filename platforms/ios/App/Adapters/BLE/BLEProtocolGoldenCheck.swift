@@ -47,6 +47,7 @@ enum BLEProtocolGoldenCheck {
         input.routeGeneration = 0x01020304
         input.maneuverID = 42
         input.distanceToManeuverM = 376
+        input.hasNextManeuver = true
         input.remainingDistanceM = 12_345
         input.remainingDurationS = 1_020
         input.routeProgressM = 2_100

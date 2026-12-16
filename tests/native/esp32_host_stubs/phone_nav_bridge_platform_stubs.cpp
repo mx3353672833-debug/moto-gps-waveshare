@@ -26,6 +26,7 @@ int apply_count = 0;
 int board_lock_count = 0;
 bool board_lock_available = true;
 std::string last_road_name;
+std::vector<uint8_t> last_lanes;
 uint16_t last_heading_deg = 0;
 uint8_t last_route_point_count = 0;
 uint8_t last_road_point_count = 0;
@@ -87,6 +88,7 @@ extern "C" void moto_nav_ui_set_state(const moto_ui_state_t* state) {
   last_heading_deg = state->heading_deg;
   last_route_point_count = state->route_point_count;
   last_road_point_count = state->road_point_count;
+  last_lanes.assign(state->guidance_lanes, state->guidance_lanes + state->guidance_lane_count);
   last_road_polyline_count = state->road_polyline_count;
   last_road_class = state->road_polyline_count == 0
                         ? 0
@@ -320,6 +322,11 @@ void phone_nav_bridge_set_board_lock_available(bool available) {
 std::string phone_nav_bridge_last_road_name() {
   const std::lock_guard<std::mutex> lock(probe_mutex);
   return last_road_name;
+}
+
+std::vector<uint8_t> phone_nav_bridge_last_lanes() {
+  const std::lock_guard<std::mutex> lock(probe_mutex);
+  return last_lanes;
 }
 
 uint16_t phone_nav_bridge_last_heading_deg() {

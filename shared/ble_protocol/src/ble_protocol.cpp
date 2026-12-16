@@ -11,8 +11,6 @@ namespace moto::ble {
 namespace {
 
 constexpr std::uint32_t kMaximumU24 = 0x00FF'FFFFU;
-constexpr std::size_t kMaxRoadNameBytes = 63;
-constexpr std::size_t kMaxInstructionBytes = 95;
 constexpr std::size_t kMaxMediaSourceBytes = 31;
 constexpr std::size_t kMaxTrackTitleBytes = 63;
 constexpr std::size_t kMaxArtistNameBytes = 47;
@@ -332,6 +330,23 @@ Error validate(const NavigationSnapshot& value) {
       value.instruction.size() > kMaxInstructionBytes) {
     return Error::StringTooLong;
   }
+  if (((value.flags & NavigationHasLanes) != 0) != !value.lanes.empty() || value.lanes.size() > 8) return Error::OutOfRange;
+  if (((value.flags & NavigationHasRoadHints) != 0) != !value.road_hints.empty()) return Error::OutOfRange;
+  if (!value.road_hints.empty()) {
+    const auto& hints = value.road_hints;
+    const bool has_limit = (hints[0] & 0x80) != 0;
+    const unsigned header = has_limit ? 5 : 3;
+    if ((hints[0] & 127) > 4 || hints.size() < header || hints.size() > header + 24) return Error::OutOfRange;
+    if (has_limit) {
+      const auto index = hints[hints.size()-2];
+      if (!index || index >= hints.size()-header || !hints.back() || !(hints[3+index] & 0xe8)) return Error::OutOfRange;
+    }
+  }
+  for (auto lane : value.lanes) {
+    if ((lane & 0xc0U) == 0x80U) continue;
+    const unsigned background = lane & 7U, selected = lane >> 3U;
+    if (!background || (selected & ~background)) return Error::OutOfRange;
+  }
   return Error::None;
 }
 
@@ -448,6 +463,9 @@ Error validate(const MapScene& value) {
            longitude_delta <= kMaxMapSceneCoordinateDeltaE6;
   };
   for (const MapRoadPolyline& road : value.roads) {
+    if (road.name.size() > 39 || road.forward_lanes.size() > 8 || road.backward_lanes.size() > 8 ||
+        road.forward_lanes.find_first_not_of("01234567") != std::string::npos ||
+        road.backward_lanes.find_first_not_of("01234567") != std::string::npos) return Error::OutOfRange;
     if (!valid_map_road_class(road.road_class)) {
       return Error::InvalidEnum;
     }
@@ -588,6 +606,11 @@ BytesResult encode_payload(const T& value) {
     writer.u8(value.roundabout_exit);
     writer.string_u8(value.road_name);
     writer.string_u8(value.instruction);
+    if (!value.road_hints.empty()) {
+      writer.u8(static_cast<std::uint8_t>(value.road_hints.size()));
+      for (auto hint : value.road_hints) writer.u8(hint);
+    }
+    for (auto lane : value.lanes) writer.u8(lane);
   } else if constexpr (std::is_same_v<T, RouteGeometry>) {
     writer.u8(static_cast<std::uint8_t>(value.coordinate_system));
     writer.u32(value.route_token);
@@ -658,7 +681,13 @@ BytesResult encode_payload(const T& value) {
       }
     };
     for (const MapRoadPolyline& road : value.roads) {
-      writer.u8(static_cast<std::uint8_t>(road.road_class));
+      const bool details = !road.name.empty() || !road.forward_lanes.empty() || !road.backward_lanes.empty();
+      writer.u8(static_cast<std::uint8_t>(road.road_class) | (details ? 0x80 : 0));
+      if (details) {
+        writer.string_u8(road.name);
+        writer.string_u8(road.forward_lanes);
+        writer.string_u8(road.backward_lanes);
+      }
       write_points(road.points);
     }
     for (const MapBuildingFootprint& building : value.buildings) {
@@ -783,6 +812,14 @@ MessageResult decode_navigation_snapshot(ByteView payload) {
     value.roundabout_exit = reader.u8();
     value.road_name = reader.string_u8(kMaxRoadNameBytes);
     value.instruction = reader.string_u8(kMaxInstructionBytes);
+    if (value.flags & NavigationHasRoadHints) {
+      const unsigned count = reader.u8();
+      if (count < 3 || count > 29 || count > reader.remaining()) return {{}, Error::OutOfRange, reader.offset()};
+      for (unsigned index = 0; index < count; ++index) value.road_hints.push_back(reader.u8());
+    }
+    if ((value.flags & NavigationHasLanes) && reader.remaining() <= 8) {
+      while (reader.ok() && reader.remaining()) value.lanes.push_back(reader.u8());
+    }
     reader.require_end();
   }
   return decoded_result(std::move(value), reader);
@@ -932,7 +969,13 @@ MessageResult decode_map_scene(ByteView payload) {
       value.roads.reserve(road_count);
       for (std::size_t i = 0; i < road_count && reader.ok(); ++i) {
         MapRoadPolyline road;
-        road.road_class = static_cast<MapRoadClass>(reader.u8());
+        const auto tag = reader.u8();
+        road.road_class = static_cast<MapRoadClass>(tag & 0x7f);
+        if (tag & 0x80) {
+          road.name = reader.string_u8(39);
+          road.forward_lanes = reader.string_u8(8);
+          road.backward_lanes = reader.string_u8(8);
+        }
         const std::size_t point_count = reader.u8();
         road_point_count += point_count;
         if (point_count < 2 || road_point_count > kMaxMapSceneRoadPoints) {
@@ -1504,7 +1547,7 @@ bool NavigationSnapshot::operator==(
                   route_progress_m, total_distance_m, speed_deci_kph,
                   speed_limit_kph,
                   heading_cdeg, accuracy_dm, cross_track_dm,
-                  roundabout_exit, road_name, instruction) ==
+                  roundabout_exit, road_name, instruction, lanes, road_hints) ==
          std::tie(rhs.state, rhs.network, rhs.display_page, rhs.maneuver,
                   rhs.traffic, rhs.flags, rhs.route_token,
                   rhs.route_generation, rhs.maneuver_id,
@@ -1513,7 +1556,7 @@ bool NavigationSnapshot::operator==(
                   rhs.total_distance_m, rhs.speed_deci_kph,
                   rhs.speed_limit_kph,
                   rhs.heading_cdeg, rhs.accuracy_dm, rhs.cross_track_dm,
-                  rhs.roundabout_exit, rhs.road_name, rhs.instruction);
+                  rhs.roundabout_exit, rhs.road_name, rhs.instruction, rhs.lanes, rhs.road_hints);
 }
 
 bool GeoPointE6::operator==(const GeoPointE6& rhs) const noexcept {
@@ -1562,7 +1605,8 @@ bool ActionCameraState::operator==(const ActionCameraState& rhs) const noexcept 
 
 bool MapRoadPolyline::operator==(
     const MapRoadPolyline& rhs) const noexcept {
-  return road_class == rhs.road_class && points == rhs.points;
+  return road_class == rhs.road_class && points == rhs.points && name == rhs.name &&
+         forward_lanes == rhs.forward_lanes && backward_lanes == rhs.backward_lanes;
 }
 
 bool MapBuildingFootprint::operator==(

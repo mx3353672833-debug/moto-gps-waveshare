@@ -18,3 +18,7 @@
 # The notification-listener and foreground services are referenced from the manifest.
 -keep class top.maler.motogps.media.MediaNotificationListener
 -keep class top.maler.motogps.service.NavigationForegroundService
+-keep class com.amap.api.** { *; }
+-keep class com.autonavi.** { *; }
+-dontwarn com.amap.ams.gnss.GnssSoftLocator
+-dontwarn net.jafama.FastMath

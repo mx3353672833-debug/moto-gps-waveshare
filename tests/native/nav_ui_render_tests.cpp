@@ -190,6 +190,43 @@ void test_frames_are_deterministic() {
   CHECK(speed_again.hash == speed_page.hash);
 }
 
+void test_road_details_render_and_clear() {
+  moto_nav_ui_set_page(MOTO_UI_PAGE_NAVIGATION);
+  moto_nav_ui_set_reduce_motion(1);
+  moto_nav_ui_set_demo_active(1);
+  auto state = base_state();
+  state.has_maneuver_distance = 1;
+  state.route_point_count = 3;
+  state.route_points[0] = {233, 254};
+  state.route_points[1] = {233, 183};
+  state.route_points[2] = {255, 100};
+  state.road_point_count = 2;
+  state.road_points[0] = {147, 280};
+  state.road_points[1] = {159, 107};
+  state.road_polyline_count = 1;
+  state.road_polylines[0] = {0, 2, 1};
+  moto_nav_ui_set_state(&state);
+  pump(2000);
+  const auto base = capture().hash;
+
+  auto detailed = state;
+  detailed.approach_percent = 100;
+  detailed.road_polylines[0] = {0, 2, 1, "经十路", "126", "2"};
+  detailed.guidance_lane_count = 3;
+  detailed.guidance_lanes[0] = 1;
+  detailed.guidance_lanes[1] = 18;
+  detailed.guidance_lanes[2] = 4;
+  detailed.route_hints[1] = 35;
+  detailed.nearby_camera_index = 1;
+  detailed.camera_limit_kph = 60;
+  moto_nav_ui_set_state(&detailed);
+  CHECK(capture().hash != base);
+
+  moto_nav_ui_set_state(&state);
+  CHECK(capture().hash == base);
+  moto_nav_ui_set_demo_active(0);
+}
+
 void test_clearing_geometry_leaves_no_residue() {
   moto_ui_state_t with_route = base_state();
   fill_route(with_route, 18);
@@ -885,6 +922,7 @@ int main(int argc, char **argv) {
 
   test_frames_are_deterministic();
   test_clearing_geometry_leaves_no_residue();
+  test_road_details_render_and_clear();
   test_music_page_state_and_fallback();
   test_phone_lifecycle_renders_deterministically();
   test_demo_mode_visual_contract();

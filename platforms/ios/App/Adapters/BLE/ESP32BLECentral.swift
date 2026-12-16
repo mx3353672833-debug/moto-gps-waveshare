@@ -210,6 +210,7 @@ final class ESP32BLECentral: NSObject {
     private static let writeWithoutResponsePacingMs: UInt64 = 15
     private static let mapSceneCapability: UInt32 = 1 << 7
     private static let displayPageOrderCapability: UInt32 = 1 << 8
+    private static let roadDetailsCapability: UInt32 = 1 << 16
     var displayPageOrder: Int16 = 57
     private var displayBrightness: UInt8 = 80
     private var extendedPageOrder: UInt16 = 0
@@ -999,7 +1000,7 @@ final class ESP32BLECentral: NSObject {
         else { return }
 
         do {
-            let frames = try codec.encodeMapScene(scene.makeBLEInput())
+            let frames = try codec.encodeMapScene(scene.makeBLEInput(withDetails: peerCapabilities & Self.roadDetailsCapability != 0))
             let sequence = codec.lastEncodedSequence
             mapSceneDelivery.queued(revision: scene.revision, sequence: sequence)
             mapSceneFinalFrame = frames.last
@@ -1238,6 +1239,7 @@ final class ESP32BLECentral: NSObject {
         input.maneuverID = state.maneuverID
         input.maneuverName = state.maneuverTypeName
         input.distanceToManeuverM = clampedUInt32(state.distanceToManeuverM)
+        input.hasNextManeuver = state.hasNextManeuver
         input.remainingDistanceM = clampedUInt32(state.remainingDistanceM)
         input.remainingDurationS = state.remainingDurationS
         input.routeProgressM = clampedUInt32(state.routeProgressM)
@@ -1255,6 +1257,10 @@ final class ESP32BLECentral: NSObject {
         input.roadName = state.roadName
         input.instructionText = state.instructionText
         input.trafficName = state.trafficName
+        if peerCapabilities & Self.roadDetailsCapability != 0 {
+            input.guidanceLanes = state.guidanceLanes
+            input.roadHints = state.roadHints
+        }
         return input
     }
 
